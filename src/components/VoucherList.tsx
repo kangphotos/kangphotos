@@ -9,6 +9,7 @@ import {
   FileUp,
   Printer,
   Search,
+  Sparkles,
   Trash2,
 } from 'lucide-react'
 import type { Voucher, VoucherStatus } from '../types/studio'
@@ -22,6 +23,7 @@ import {
 interface VoucherListProps {
   vouchers: Voucher[]
   onCreateNew: () => void
+  onOpenSmartImport: () => void
   onEdit: (voucher: Voucher) => void
   onDuplicate: (voucher: Voucher) => void
   onDelete: (id: string) => void
@@ -45,6 +47,7 @@ const FILTER_OPTIONS: Array<{ value: 'all' | VoucherStatus; label: string }> = [
 export function VoucherList({
   vouchers,
   onCreateNew,
+  onOpenSmartImport,
   onEdit,
   onDuplicate,
   onDelete,
@@ -144,6 +147,15 @@ export function VoucherList({
               }
             }}
           />
+          <button
+            type="button"
+            className="btn btn-soft"
+            onClick={onOpenSmartImport}
+            title="Dán văn bản tổng hợp để tự tạo phiếu"
+          >
+            <Sparkles size={16} />
+            <span>Nhập nhanh</span>
+          </button>
           <button
             type="button"
             id="btn-list-create"

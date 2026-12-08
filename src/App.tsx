@@ -7,6 +7,7 @@ import {
 } from 'lucide-react'
 import { CalendarSyncModal } from './components/CalendarSyncModal'
 import { ShootCalendar } from './components/ShootCalendar'
+import { SmartImportModal } from './components/SmartImportModal'
 import { StudioLogo } from './components/StudioLogo'
 import { StudioSettingsView } from './components/StudioSettingsView'
 import { ToastContainer, type ToastMessage } from './components/Toast'
@@ -22,6 +23,10 @@ import type {
 } from './types/studio'
 import { exportVoucherToPng, triggerPrintPdf } from './utils/export'
 import { generateId, generateVoucherCode, getTodayISO } from './utils/format'
+import {
+  applyDraftToVoucher,
+  type ParsedVoucherDraft,
+} from './utils/smartImport'
 import {
   createBlankVoucher,
   DEFAULT_STUDIO_SETTINGS,
@@ -66,6 +71,7 @@ export function App() {
   const [calendarModalTargetId, setCalendarModalTargetId] = useState<
     string | null
   >(null)
+  const [smartImportOpen, setSmartImportOpen] = useState(false)
   const [toasts, setToasts] = useState<ToastMessage[]>([])
 
   const hiddenExportRef = useRef<HTMLDivElement | null>(null)
@@ -379,6 +385,36 @@ export function App() {
       : (vouchers.find((v) => v.id === calendarModalTargetId) ?? null)
     : null
 
+  const handleApplySmartImportToCurrent = useCallback(
+    (draft: ParsedVoucherDraft) => {
+      const merged = applyDraftToVoucher(activeVoucher, draft)
+      setActiveVoucher(merged)
+      setActiveTab('editor')
+      setSmartImportOpen(false)
+      addToast('Đã tự động điền dữ liệu vào phiếu đang mở!')
+    },
+    [activeVoucher, addToast]
+  )
+
+  const handleCreateNewFromSmartImport = useCallback(
+    (draft: ParsedVoucherDraft) => {
+      const nextCode = generateVoucherCode(
+        settings.codePrefix,
+        vouchers.map((v) => v.code),
+        draft.issueDate
+      )
+      const blank = createBlankVoucher(settings, nextCode)
+      const filled = applyDraftToVoucher(blank, draft)
+      setActiveVoucher(filled)
+      setActiveTab('editor')
+      setSmartImportOpen(false)
+      addToast(
+        `Đã khởi tạo phiếu mới (${filled.customerName || nextCode}) — bấm "Lưu phiếu" khi kiểm tra xong!`
+      )
+    },
+    [settings, vouchers, addToast]
+  )
+
   return (
     <>
       <div className="app-shell no-print">
@@ -439,6 +475,7 @@ export function App() {
               onOpenCalendarSync={() =>
                 setCalendarModalTargetId(activeVoucher.id)
               }
+              onOpenSmartImport={() => setSmartImportOpen(true)}
             />
           )}
 
@@ -446,6 +483,7 @@ export function App() {
             <VoucherList
               vouchers={vouchers}
               onCreateNew={() => handleCreateNewVoucher()}
+              onOpenSmartImport={() => setSmartImportOpen(true)}
               onEdit={handleEditVoucher}
               onDuplicate={handleDuplicateVoucher}
               onDelete={handleDeleteVoucher}
@@ -477,6 +515,17 @@ export function App() {
           )}
         </main>
       </div>
+
+      {/* Smart Text Import Modal */}
+      {smartImportOpen && (
+        <SmartImportModal
+          settings={settings}
+          onClose={() => setSmartImportOpen(false)}
+          onApplyToCurrent={handleApplySmartImportToCurrent}
+          onCreateNewFromDraft={handleCreateNewFromSmartImport}
+          onNotify={addToast}
+        />
+      )}
 
       {/* Google Calendar & Team Email Sync Modal */}
       {calendarModalVoucher && (

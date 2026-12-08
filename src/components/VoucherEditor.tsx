@@ -50,6 +50,7 @@ interface VoucherEditorProps {
   onExportPng: (element: HTMLElement | null) => void
   onPrintPdf: () => void
   onOpenCalendarSync: () => void
+  onOpenSmartImport: () => void
 }
 
 const STATUS_OPTIONS: VoucherStatus[] = [
@@ -71,6 +72,7 @@ export function VoucherEditor({
   onExportPng,
   onPrintPdf,
   onOpenCalendarSync,
+  onOpenSmartImport,
 }: VoucherEditorProps) {
   const previewRef = useRef<HTMLDivElement | null>(null)
   const viewportRef = useRef<HTMLDivElement | null>(null)
@@ -304,16 +306,28 @@ export function VoucherEditor({
               Nhập thông tin bên trái — bản xem trước phiếu cập nhật ngay theo thời gian thực.
             </p>
           </div>
-          <button
-            type="button"
-            id="btn-new-voucher"
-            className="btn btn-ghost"
-            onClick={onCreateNew}
-            title="Khởi tạo phiếu mới"
-          >
-            <FilePlus2 size={16} />
-            <span>Phiếu mới</span>
-          </button>
+          <div className="header-actions-group">
+            <button
+              type="button"
+              id="btn-open-smart-import"
+              className="btn btn-soft"
+              onClick={onOpenSmartImport}
+              title="Dán văn bản tổng hợp (Zalo, ghi chú) để tự điền phiếu"
+            >
+              <Sparkles size={16} />
+              <span>Nhập nhanh</span>
+            </button>
+            <button
+              type="button"
+              id="btn-new-voucher"
+              className="btn btn-ghost"
+              onClick={onCreateNew}
+              title="Khởi tạo phiếu mới"
+            >
+              <FilePlus2 size={16} />
+              <span>Phiếu mới</span>
+            </button>
+          </div>
         </div>
 
         {/* Section 1: Issue Date & Meta */}
