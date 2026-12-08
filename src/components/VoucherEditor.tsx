@@ -16,17 +16,21 @@ import {
   ZoomOut,
 } from 'lucide-react'
 import type {
+  DepositPayment,
   PaymentMethod,
   ServicePreset,
+  ShootSession,
   StudioSettings,
   Voucher,
   VoucherItem,
   VoucherStatus,
 } from '../types/studio'
 import {
+  calculateLineTotal,
   calculateTotals,
   formatVND,
   generateId,
+  getTodayISO,
   PAYMENT_METHOD_LABEL,
   STATUS_META,
 } from '../utils/format'
@@ -65,14 +69,14 @@ export function VoucherEditor({
 }: VoucherEditorProps) {
   const previewRef = useRef<HTMLDivElement | null>(null)
   const viewportRef = useRef<HTMLDivElement | null>(null)
-  const [autoScale, setAutoScale] = useState(0.8)
+  const [autoScale, setAutoScale] = useState(0.78)
   const [zoomOffset, setZoomOffset] = useState(0)
   const [showPresetMenu, setShowPresetMenu] = useState(false)
   const [compactPreview, setCompactPreview] = useState(false)
 
   const totals = calculateTotals(voucher)
 
-  // Dynamically fit 794px voucher sheet into available preview column width
+  // Dynamically fit 794px A4 voucher sheet into preview stage
   useEffect(() => {
     const el = viewportRef.current
     if (!el) return
@@ -80,7 +84,7 @@ export function VoucherEditor({
     const updateScale = () => {
       const availableWidth = el.clientWidth - 36
       if (availableWidth <= 0) return
-      const fit = Math.min(1, Math.max(0.38, availableWidth / 794))
+      const fit = Math.min(1, Math.max(0.36, availableWidth / 794))
       setAutoScale(fit)
     }
 
@@ -92,7 +96,10 @@ export function VoucherEditor({
 
   const effectiveScale = Math.min(1.15, Math.max(0.35, autoScale + zoomOffset))
 
-  const updateField = <K extends keyof Voucher>(field: K, value: Voucher[K]) => {
+  const updateField = <K extends keyof Voucher>(
+    field: K,
+    value: Voucher[K]
+  ) => {
     onChange({
       ...voucher,
       [field]: value,
@@ -100,21 +107,47 @@ export function VoucherEditor({
     })
   }
 
-  const updateItem = (itemId: string, patch: Partial<VoucherItem>) => {
-    const nextItems = voucher.items.map((item) =>
-      item.id === itemId ? { ...item, ...patch } : item
-    )
-    updateField('items', nextItems)
+  // --- Sessions ---
+  const addSession = () => {
+    const last = voucher.sessions[voucher.sessions.length - 1]
+    const nextSession: ShootSession = {
+      id: generateId(),
+      title:
+        voucher.sessions.length === 0
+          ? 'Nhà Gái'
+          : voucher.sessions.length === 1
+            ? 'Nhà Trai'
+            : `Buổi ${voucher.sessions.length + 1}`,
+      date: last?.date || getTodayISO(),
+      startTime: last?.startTime || '07:00',
+      endTime: last?.endTime || '11:00',
+      location: settings.defaultLocation || '',
+    }
+    updateField('sessions', [...voucher.sessions, nextSession])
   }
 
+  const updateSession = (id: string, patch: Partial<ShootSession>) => {
+    updateField(
+      'sessions',
+      voucher.sessions.map((s) => (s.id === id ? { ...s, ...patch } : s))
+    )
+  }
+
+  const removeSession = (id: string) => {
+    updateField(
+      'sessions',
+      voucher.sessions.filter((s) => s.id !== id)
+    )
+  }
+
+  // --- Service Items ---
   const addBlankItem = () => {
     const nextItem: VoucherItem = {
       id: generateId(),
-      name: '',
       description: '',
-      unit: 'Gói',
       quantity: 1,
       unitPrice: 0,
+      discount: 0,
     }
     updateField('items', [...voucher.items, nextItem])
   }
@@ -122,35 +155,112 @@ export function VoucherEditor({
   const addPresetItem = (preset: ServicePreset) => {
     const nextItem: VoucherItem = {
       id: generateId(),
-      name: preset.name,
       description: preset.description,
-      unit: preset.unit,
-      quantity: 1,
+      quantity: preset.defaultQuantity || 1,
       unitPrice: preset.unitPrice,
+      discount: 0,
     }
-    updateField('items', [...voucher.items, nextItem])
+    const nextItems = [...voucher.items, nextItem]
+    let nextDetails = voucher.serviceDetails
+    if (preset.detailLine && !nextDetails.includes(preset.detailLine)) {
+      nextDetails = nextDetails.trim()
+        ? `${nextDetails.trim()}\n${preset.detailLine}`
+        : preset.detailLine
+    }
+    onChange({
+      ...voucher,
+      items: nextItems,
+      serviceDetails: nextDetails,
+      updatedAt: new Date().toISOString(),
+    })
     setShowPresetMenu(false)
   }
 
-  const removeItem = (itemId: string) => {
+  const updateItem = (id: string, patch: Partial<VoucherItem>) => {
     updateField(
       'items',
-      voucher.items.filter((item) => item.id !== itemId)
+      voucher.items.map((item) =>
+        item.id === id ? { ...item, ...patch } : item
+      )
     )
   }
 
-  const applyDepositPercentage = (percent: number) => {
-    const amount = Math.round((totals.grandTotal * percent) / 100)
+  const removeItem = (id: string) => {
+    updateField(
+      'items',
+      voucher.items.filter((item) => item.id !== id)
+    )
+  }
+
+  const appendDetailSnippet = (snippet: string) => {
+    const current = voucher.serviceDetails.trim()
+    const next = current ? `${current}\n${snippet}` : snippet
+    updateField('serviceDetails', next)
+  }
+
+  // --- Deposits ---
+  const addDeposit = (customAmount?: number, customLabel?: string) => {
+    const idx = voucher.deposits.length + 1
+    const nextDep: DepositPayment = {
+      id: generateId(),
+      label: customLabel || `Cọc lần ${idx}`,
+      date: getTodayISO(),
+      amount: customAmount ?? 0,
+      method: 'transfer',
+    }
+    const nextDeposits = [...voucher.deposits, nextDep]
+    const totalPaid = nextDeposits.reduce((s, d) => s + d.amount, 0)
     const nextStatus: VoucherStatus =
-      percent >= 100
+      totalPaid >= totals.grandTotal && totals.grandTotal > 0
         ? 'completed'
-        : percent > 0 && voucher.status === 'pending'
+        : totalPaid > 0 && voucher.status === 'pending'
           ? 'deposited'
           : voucher.status
 
     onChange({
       ...voucher,
-      depositAmount: amount,
+      deposits: nextDeposits,
+      status: nextStatus,
+      updatedAt: new Date().toISOString(),
+    })
+  }
+
+  const updateDeposit = (id: string, patch: Partial<DepositPayment>) => {
+    updateField(
+      'deposits',
+      voucher.deposits.map((d) => (d.id === id ? { ...d, ...patch } : d))
+    )
+  }
+
+  const removeDeposit = (id: string) => {
+    updateField(
+      'deposits',
+      voucher.deposits.filter((d) => d.id !== id)
+    )
+  }
+
+  const applyQuickDepositPercent = (percent: number) => {
+    const targetAmount = Math.round((totals.grandTotal * percent) / 100)
+    if (percent === 100 && voucher.deposits.length > 0 && totals.remaining > 0) {
+      addDeposit(totals.remaining, `Thanh toán lần ${voucher.deposits.length + 1}`)
+      return
+    }
+    if (voucher.deposits.length === 0) {
+      addDeposit(targetAmount, percent >= 100 ? 'Thanh toán đủ' : 'Cọc lần 1')
+      return
+    }
+    const updated = voucher.deposits.map((d, i) =>
+      i === 0 ? { ...d, amount: targetAmount } : d
+    )
+    const nextStatus: VoucherStatus =
+      percent >= 100
+        ? 'completed'
+        : targetAmount > 0 && voucher.status === 'pending'
+          ? 'deposited'
+          : voucher.status
+    onChange({
+      ...voucher,
+      deposits: updated,
       status: nextStatus,
       updatedAt: new Date().toISOString(),
     })
@@ -163,10 +273,12 @@ export function VoucherEditor({
         <div className="editor-pane-header">
           <div>
             <h1 className="page-title">
-              {isExisting ? `Chỉnh sửa phiếu ${voucher.code}` : 'Tạo Phiếu Xác Nhận Mới'}
+              {isExisting
+                ? `Chỉnh sửa phiếu${voucher.customerName ? ` · ${voucher.customerName}` : ''}`
+                : 'Tạo Phiếu Xác Nhận Mới'}
             </h1>
             <p className="page-subtitle">
-              Chỉnh sửa trực tiếp — bản xem trước cập nhật theo thời gian thực.
+              Nhập thông tin bên trái — bản xem trước phiếu cập nhật ngay theo thời gian thực.
             </p>
           </div>
           <button
@@ -174,30 +286,20 @@ export function VoucherEditor({
             id="btn-new-voucher"
             className="btn btn-ghost"
             onClick={onCreateNew}
-            title="Tạo phiếu trắng mới"
+            title="Khởi tạo phiếu mới"
           >
             <FilePlus2 size={16} />
             <span>Phiếu mới</span>
           </button>
         </div>
 
-        {/* Section 1: Meta & Status */}
+        {/* Section 1: Issue Date & Meta */}
         <section className="form-section">
           <div className="form-section-head">
             <FileText size={16} />
-            <h2>Thông tin phiếu &amp; Trạng thái</h2>
+            <h2>Thông tin phiếu</h2>
           </div>
           <div className="form-grid-3">
-            <label className="field">
-              <span>Mã phiếu</span>
-              <input
-                id="input-voucher-code"
-                type="text"
-                value={voucher.code}
-                onChange={(e) => updateField('code', e.target.value)}
-                placeholder="KP-202612-001"
-              />
-            </label>
             <label className="field">
               <span>Ngày lập phiếu</span>
               <input
@@ -208,7 +310,7 @@ export function VoucherEditor({
               />
             </label>
             <label className="field">
-              <span>Trạng thái</span>
+              <span>Trạng thái quản lý</span>
               <select
                 id="select-voucher-status"
                 value={voucher.status}
@@ -223,6 +325,16 @@ export function VoucherEditor({
                 ))}
               </select>
             </label>
+            <label className="field">
+              <span>Mã phiếu (nội bộ)</span>
+              <input
+                id="input-voucher-code"
+                type="text"
+                value={voucher.code}
+                onChange={(e) => updateField('code', e.target.value)}
+                placeholder="KP-202612-001"
+              />
+            </label>
           </div>
         </section>
 
@@ -230,27 +342,27 @@ export function VoucherEditor({
         <section className="form-section">
           <div className="form-section-head">
             <User size={16} />
-            <h2>Thông tin khách hàng</h2>
+            <h2>Khách hàng</h2>
           </div>
-          <div className="form-grid-2">
+          <div className="form-grid-3">
             <label className="field">
-              <span>Họ và tên khách hàng *</span>
+              <span>Họ tên *</span>
               <input
                 id="input-customer-name"
                 type="text"
                 value={voucher.customerName}
                 onChange={(e) => updateField('customerName', e.target.value)}
-                placeholder="VD: Nguyễn Minh Anh & Trần Quốc Bảo"
+                placeholder="VD: Minh"
               />
             </label>
             <label className="field">
-              <span>Số điện thoại / Zalo *</span>
+              <span>Điện thoại *</span>
               <input
                 id="input-customer-phone"
                 type="tel"
                 value={voucher.customerPhone}
                 onChange={(e) => updateField('customerPhone', e.target.value)}
-                placeholder="VD: 0909 123 456"
+                placeholder="VD: 0968353263"
               />
             </label>
             <label className="field">
@@ -260,108 +372,119 @@ export function VoucherEditor({
                 type="email"
                 value={voucher.customerEmail}
                 onChange={(e) => updateField('customerEmail', e.target.value)}
-                placeholder="khachhang@email.com"
-              />
-            </label>
-            <label className="field">
-              <span>Địa chỉ / Khu vực</span>
-              <input
-                id="input-customer-address"
-                type="text"
-                value={voucher.customerAddress}
-                onChange={(e) => updateField('customerAddress', e.target.value)}
-                placeholder="VD: Quận 3, TP. HCM"
+                placeholder="Để trống hiển thị —"
               />
             </label>
           </div>
         </section>
 
-        {/* Section 3: Shoot Schedule */}
+        {/* Section 3: Multi-Session Schedule */}
         <section className="form-section">
-          <div className="form-section-head">
-            <Calendar size={16} />
-            <h2>Lịch chụp &amp; Ekip thực hiện</h2>
+          <div className="form-section-head form-section-head--between">
+            <div className="form-section-head-title">
+              <Calendar size={16} />
+              <h2>Lịch chụp &amp; Chi tiết các buổi ({voucher.sessions.length})</h2>
+            </div>
+            <button
+              type="button"
+              id="btn-add-session"
+              className="btn btn-outline btn-sm"
+              onClick={addSession}
+            >
+              <Plus size={14} />
+              <span>Thêm buổi</span>
+            </button>
           </div>
-          <div className="form-grid-3">
-            <label className="field">
-              <span>Ngày chụp</span>
-              <input
-                id="input-shoot-date"
-                type="date"
-                value={voucher.shootDate}
-                onChange={(e) => updateField('shootDate', e.target.value)}
-              />
-            </label>
-            <label className="field">
-              <span>Giờ bắt đầu</span>
-              <input
-                id="input-shoot-start"
-                type="time"
-                value={voucher.shootStartTime}
-                onChange={(e) => updateField('shootStartTime', e.target.value)}
-              />
-            </label>
-            <label className="field">
-              <span>Giờ kết thúc</span>
-              <input
-                id="input-shoot-end"
-                type="time"
-                value={voucher.shootEndTime}
-                onChange={(e) => updateField('shootEndTime', e.target.value)}
-              />
-            </label>
-          </div>
-          <div className="form-grid-2">
-            <label className="field">
-              <span>Địa điểm chụp</span>
-              <input
-                id="input-shoot-location"
-                type="text"
-                value={voucher.shootLocation}
-                onChange={(e) => updateField('shootLocation', e.target.value)}
-                placeholder="Phòng chụp Studio / Địa điểm ngoại cảnh"
-              />
-            </label>
-            <label className="field">
-              <span>Nhiếp ảnh gia / Ekip</span>
-              <input
-                id="input-photographer"
-                type="text"
-                value={voucher.photographer}
-                onChange={(e) => updateField('photographer', e.target.value)}
-                placeholder="VD: Khang Nguyễn & Makeup Linh Chi"
-              />
-            </label>
-          </div>
-          <div className="form-grid-2">
-            <label className="field">
-              <span>Concept &amp; Yêu cầu buổi chụp</span>
-              <input
-                id="input-concept-note"
-                type="text"
-                value={voucher.conceptNote}
-                onChange={(e) => updateField('conceptNote', e.target.value)}
-                placeholder="VD: Concept Hàn Quốc tối giản, hoa tươi..."
-              />
-            </label>
-            <label className="field">
-              <span>Ngày dự kiến giao ảnh</span>
-              <input
-                id="input-delivery-date"
-                type="date"
-                value={voucher.deliveryDate}
-                onChange={(e) => updateField('deliveryDate', e.target.value)}
-              />
-            </label>
+
+          <div className="stack-list">
+            {voucher.sessions.length === 0 ? (
+              <div className="inline-empty">
+                Chưa có buổi chụp nào. Nhấn “Thêm buổi” để thêm lịch chụp.
+              </div>
+            ) : (
+              voucher.sessions.map((session, idx) => (
+                <div key={session.id} className="sub-card">
+                  <div className="sub-card-top">
+                    <span className="sub-card-badge">Buổi {idx + 1}</span>
+                    <input
+                      type="text"
+                      className="sub-card-title-input"
+                      value={session.title}
+                      onChange={(e) =>
+                        updateSession(session.id, { title: e.target.value })
+                      }
+                      placeholder="VD: Nhà Gái, Nhà Trai, Lễ Ăn Hỏi..."
+                    />
+                    <button
+                      type="button"
+                      className="icon-btn icon-btn--danger"
+                      onClick={() => removeSession(session.id)}
+                      title="Xoá buổi chụp"
+                      aria-label="Xoá buổi chụp"
+                    >
+                      <Trash2 size={15} />
+                    </button>
+                  </div>
+
+                  <div className="form-grid-4-session">
+                    <label className="field field--compact">
+                      <span>Ngày chụp</span>
+                      <input
+                        type="date"
+                        value={session.date}
+                        onChange={(e) =>
+                          updateSession(session.id, { date: e.target.value })
+                        }
+                      />
+                    </label>
+                    <label className="field field--compact">
+                      <span>Từ giờ</span>
+                      <input
+                        type="time"
+                        value={session.startTime}
+                        onChange={(e) =>
+                          updateSession(session.id, {
+                            startTime: e.target.value,
+                          })
+                        }
+                      />
+                    </label>
+                    <label className="field field--compact">
+                      <span>Đến giờ</span>
+                      <input
+                        type="time"
+                        value={session.endTime}
+                        onChange={(e) =>
+                          updateSession(session.id, { endTime: e.target.value })
+                        }
+                      />
+                    </label>
+                    <label className="field field--compact">
+                      <span>Địa điểm</span>
+                      <input
+                        type="text"
+                        value={session.location}
+                        onChange={(e) =>
+                          updateSession(session.id, {
+                            location: e.target.value,
+                          })
+                        }
+                        placeholder="VD: Hải An"
+                      />
+                    </label>
+                  </div>
+                </div>
+              ))
+            )}
           </div>
         </section>
 
-        {/* Section 4: Service Items */}
+        {/* Section 4: Service Pricing & Service Details */}
         <section className="form-section">
           <div className="form-section-head form-section-head--between">
             <div className="form-section-head-title">
               <Layers size={16} />
-              <h2>Hạng mục dịch vụ ({voucher.items.length})</h2>
+              <h2>Bảng giá &amp; Nội dung dịch vụ</h2>
             </div>
             <div className="item-actions-bar">
               <div className="preset-dropdown-wrap">
@@ -377,7 +500,7 @@ export function VoucherEditor({
                 {showPresetMenu && (
                   <div className="preset-dropdown">
                     <div className="preset-dropdown-title">
-                      Bảng giá gói dịch vụ Studio
+                      Bảng giá dịch vụ Studio
                     </div>
                     {settings.servicePresets.map((preset) => (
                       <button
@@ -387,9 +510,11 @@ export function VoucherEditor({
                         onClick={() => addPresetItem(preset)}
                       >
                         <div>
-                          <div className="preset-option-name">{preset.name}</div>
+                          <div className="preset-option-name">
+                            {preset.description}
+                          </div>
                           <div className="preset-option-cat">
-                            {preset.category} • {preset.unit}
+                            {preset.category}
                           </div>
                         </div>
                         <span className="preset-option-price">
@@ -407,22 +532,24 @@ export function VoucherEditor({
                 onClick={addBlankItem}
               >
                 <Plus size={14} />
-                <span>Thêm dòng</span>
+                <span>Thêm hạng mục</span>
               </button>
             </div>
           </div>
 
-          <div className="service-items-stack">
+          <div className="stack-list">
             {voucher.items.map((item, idx) => (
-              <div key={item.id} className="service-item-editor">
-                <div className="service-item-top">
-                  <span className="service-item-index">#{idx + 1}</span>
+              <div key={item.id} className="sub-card">
+                <div className="sub-card-top">
+                  <span className="sub-card-badge">#{idx + 1}</span>
                   <input
                     type="text"
-                    className="service-item-name-input"
-                    value={item.name}
-                    onChange={(e) => updateItem(item.id, { name: e.target.value })}
-                    placeholder="Tên gói chụp / hạng mục dịch vụ"
+                    className="sub-card-title-input"
+                    value={item.description}
+                    onChange={(e) =>
+                      updateItem(item.id, { description: e.target.value })
+                    }
+                    placeholder="VD: Photo, Video, Flycam..."
                   />
                   <button
                     type="button"
@@ -435,28 +562,9 @@ export function VoucherEditor({
                   </button>
                 </div>
 
-                <textarea
-                  rows={2}
-                  className="service-item-desc-input"
-                  value={item.description}
-                  onChange={(e) =>
-                    updateItem(item.id, { description: e.target.value })
-                  }
-                  placeholder="Mô tả quyền lợi (số lượng ảnh retouch, trang phục, makeup, file gốc...)"
-                />
-
                 <div className="service-item-numbers">
                   <label className="field field--compact">
-                    <span>ĐVT</span>
-                    <input
-                      type="text"
-                      value={item.unit}
-                      onChange={(e) => updateItem(item.id, { unit: e.target.value })}
-                      placeholder="Gói"
-                    />
-                  </label>
-                  <label className="field field--compact">
-                    <span>Số lượng</span>
+                    <span>Số lượng (SL)</span>
                     <input
                       type="number"
                       min={1}
@@ -473,7 +581,7 @@ export function VoucherEditor({
                     <input
                       type="number"
                       min={0}
-                      step={50000}
+                      step={100000}
                       value={item.unitPrice}
                       onChange={(e) =>
                         updateItem(item.id, {
@@ -482,159 +590,207 @@ export function VoucherEditor({
                       }
                     />
                   </label>
+                  <label className="field field--compact">
+                    <span>Giảm (VNĐ)</span>
+                    <input
+                      type="number"
+                      min={0}
+                      step={50000}
+                      value={item.discount}
+                      onChange={(e) =>
+                        updateItem(item.id, {
+                          discount: Math.max(0, Number(e.target.value) || 0),
+                        })
+                      }
+                    />
+                  </label>
                   <div className="service-item-subtotal">
                     <span>Thành tiền</span>
-                    <strong>{formatVND(item.quantity * item.unitPrice)}</strong>
+                    <strong>{formatVND(calculateLineTotal(item))}</strong>
                   </div>
                 </div>
               </div>
             ))}
           </div>
+
+          <div className="details-editor-block">
+            <label className="field">
+              <span>Nội dung dịch vụ (mỗi dòng 1 ý, hiển thị mục NỘI DUNG DỊCH VỤ)</span>
+              <textarea
+                id="input-service-details"
+                rows={3}
+                value={voucher.serviceDetails}
+                onChange={(e) => updateField('serviceDetails', e.target.value)}
+                placeholder={'1 Chụp truyền thống\n1 Phóng sự cưới\n1 Quay phóng sự'}
+              />
+            </label>
+            {settings.quickDetailSnippets.length > 0 && (
+              <div className="quick-chips-bar">
+                <span className="quick-chips-label">Chèn nhanh:</span>
+                {settings.quickDetailSnippets.map((snippet) => (
+                  <button
+                    key={snippet}
+                    type="button"
+                    className="chip-btn"
+                    onClick={() => appendDetailSnippet(snippet)}
+                  >
+                    + {snippet}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
         </section>
 
-        {/* Section 5: Payment & Deposit */}
+        {/* Section 5: Multi-Deposit Payments */}
         <section className="form-section">
-          <div className="form-section-head">
-            <CreditCard size={16} />
-            <h2>Thanh toán, Ưu đãi &amp; Đặt cọc</h2>
-          </div>
-          <div className="form-grid-2">
-            <label className="field">
-              <span>Loại ưu đãi / giảm giá</span>
-              <select
-                value={voucher.discountType}
-                onChange={(e) =>
-                  updateField(
-                    'discountType',
-                    e.target.value as 'amount' | 'percent'
-                  )
-                }
-              >
-                <option value="amount">Giảm theo số tiền (VNĐ)</option>
-                <option value="percent">Giảm theo phần trăm (%)</option>
-              </select>
-            </label>
-            <label className="field">
-              <span>
-                Giá trị giảm ({voucher.discountType === 'percent' ? '%' : 'VNĐ'})
-              </span>
-              <input
-                id="input-discount-value"
-                type="number"
-                min={0}
-                step={voucher.discountType === 'percent' ? 1 : 50000}
-                value={voucher.discountValue}
-                onChange={(e) =>
-                  updateField(
-                    'discountValue',
-                    Math.max(0, Number(e.target.value) || 0)
-                  )
-                }
-              />
-            </label>
+          <div className="form-section-head form-section-head--between">
+            <div className="form-section-head-title">
+              <CreditCard size={16} />
+              <h2>Đặt cọc &amp; Thanh toán ({voucher.deposits.length})</h2>
+            </div>
+            <button
+              type="button"
+              id="btn-add-deposit"
+              className="btn btn-outline btn-sm"
+              onClick={() => addDeposit()}
+            >
+              <Plus size={14} />
+              <span>Thêm đợt cọc</span>
+            </button>
           </div>
 
-          <div className="form-grid-3">
-            <label className="field">
-              <span>Đã đặt cọc (VNĐ)</span>
-              <input
-                id="input-deposit-amount"
-                type="number"
-                min={0}
-                step={100000}
-                value={voucher.depositAmount}
-                onChange={(e) =>
-                  updateField(
-                    'depositAmount',
-                    Math.max(0, Number(e.target.value) || 0)
-                  )
-                }
-              />
-            </label>
-            <label className="field">
-              <span>Hình thức thanh toán</span>
-              <select
-                value={voucher.depositMethod}
-                onChange={(e) =>
-                  updateField('depositMethod', e.target.value as PaymentMethod)
-                }
-              >
-                {(Object.keys(PAYMENT_METHOD_LABEL) as PaymentMethod[]).map(
-                  (method) => (
-                    <option key={method} value={method}>
-                      {PAYMENT_METHOD_LABEL[method]}
-                    </option>
-                  )
-                )}
-              </select>
-            </label>
-            <label className="field">
-              <span>Ngày đặt cọc</span>
-              <input
-                type="date"
-                value={voucher.depositDate}
-                onChange={(e) => updateField('depositDate', e.target.value)}
-              />
-            </label>
-          </div>
-
-          <div className="quick-deposit-bar">
-            <span>Đặt cọc nhanh:</span>
+          <div className="quick-chips-bar">
+            <span className="quick-chips-label">Đặt cọc nhanh:</span>
             <button
               type="button"
               className="chip-btn"
-              onClick={() => applyDepositPercentage(30)}
+              onClick={() => applyQuickDepositPercent(30)}
             >
               Cọc 30%
             </button>
             <button
               type="button"
               className="chip-btn"
-              onClick={() => applyDepositPercentage(50)}
+              onClick={() => applyQuickDepositPercent(50)}
             >
               Cọc 50%
             </button>
             <button
               type="button"
               className="chip-btn"
-              onClick={() => applyDepositPercentage(100)}
+              onClick={() => applyQuickDepositPercent(100)}
             >
-              Thanh toán 100%
+              Thanh toán đủ 100%
             </button>
-            <button
-              type="button"
-              className="chip-btn"
-              onClick={() => applyDepositPercentage(0)}
-            >
-              Chưa cọc (0đ)
-            </button>
+          </div>
+
+          <div className="stack-list">
+            {voucher.deposits.length === 0 ? (
+              <div className="inline-empty">
+                Chưa có khoản cọc nào. Nhấn “Thêm đợt cọc” hoặc chọn mức cọc nhanh ở trên.
+              </div>
+            ) : (
+              voucher.deposits.map((dep, idx) => (
+                <div key={dep.id} className="deposit-row-card">
+                  <div className="deposit-row-top">
+                    <label className="field field--compact">
+                      <span>Tên đợt</span>
+                      <input
+                        type="text"
+                        value={dep.label}
+                        onChange={(e) =>
+                          updateDeposit(dep.id, { label: e.target.value })
+                        }
+                        placeholder={`Cọc lần ${idx + 1}`}
+                      />
+                    </label>
+                    <label className="field field--compact">
+                      <span>Ngày cọc</span>
+                      <input
+                        type="date"
+                        value={dep.date}
+                        onChange={(e) =>
+                          updateDeposit(dep.id, { date: e.target.value })
+                        }
+                      />
+                    </label>
+                    <button
+                      type="button"
+                      className="icon-btn icon-btn--danger deposit-remove-btn"
+                      onClick={() => removeDeposit(dep.id)}
+                      title="Xoá đợt cọc"
+                      aria-label="Xoá đợt cọc"
+                    >
+                      <Trash2 size={15} />
+                    </button>
+                  </div>
+                  <div className="deposit-row-bottom">
+                    <label className="field field--compact">
+                      <span>Số tiền (VNĐ)</span>
+                      <input
+                        type="number"
+                        min={0}
+                        step={100000}
+                        value={dep.amount}
+                        onChange={(e) =>
+                          updateDeposit(dep.id, {
+                            amount: Math.max(0, Number(e.target.value) || 0),
+                          })
+                        }
+                      />
+                    </label>
+                    <label className="field field--compact">
+                      <span>Hình thức</span>
+                      <select
+                        value={dep.method}
+                        onChange={(e) =>
+                          updateDeposit(dep.id, {
+                            method: e.target.value as PaymentMethod,
+                          })
+                        }
+                      >
+                        {(
+                          Object.keys(PAYMENT_METHOD_LABEL) as PaymentMethod[]
+                        ).map((m) => (
+                          <option key={m} value={m}>
+                            {PAYMENT_METHOD_LABEL[m]}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
+                </div>
+              ))
+            )}
           </div>
 
           <div className="editor-totals-strip">
             <div>
-              <span>Tổng cộng</span>
+              <span>Tổng phiếu</span>
               <strong>{formatVND(totals.grandTotal)}</strong>
             </div>
             <div>
               <span>Đã cọc</span>
-              <strong>{formatVND(totals.deposit)}</strong>
+              <strong>{formatVND(totals.totalDeposit)}</strong>
             </div>
             <div className="editor-totals-remaining">
-              <span>Còn lại</span>
+              <span>Số tiền còn lại</span>
               <strong>{formatVND(totals.remaining)}</strong>
             </div>
           </div>
         </section>
 
-        {/* Section 6: Terms & Notes */}
+        {/* Section 6: Terms & Internal Note */}
         <section className="form-section">
           <div className="form-section-head">
             <FileText size={16} />
-            <h2>Quy định trên phiếu &amp; Ghi chú nội bộ</h2>
+            <h2>Điều khoản &amp; Ghi chú nội bộ</h2>
           </div>
           <label className="field">
-            <span>Lưu ý &amp; Quy định dịch vụ (hiển thị trên phiếu)</span>
+            <span>Điều khoản (hiển thị trên phiếu)</span>
             <textarea
+              id="input-terms"
               rows={4}
               value={voucher.terms}
               onChange={(e) => updateField('terms', e.target.value)}
@@ -646,7 +802,7 @@ export function VoucherEditor({
               rows={2}
               value={voucher.internalNote}
               onChange={(e) => updateField('internalNote', e.target.value)}
-              placeholder="Ghi chú riêng cho ekip: thử đồ, yêu cầu đặc biệt, đạo cụ..."
+              placeholder="Ghi chú phân công ekip, lưu ý đặc biệt..."
             />
           </label>
         </section>
@@ -663,7 +819,7 @@ export function VoucherEditor({
               onClick={onSave}
             >
               <Save size={16} />
-              <span>{isExisting ? 'Cập nhật phiếu' : 'Lưu vào danh sách'}</span>
+              <span>{isExisting ? 'Cập nhật phiếu' : 'Lưu phiếu'}</span>
             </button>
             <button
               type="button"
@@ -682,12 +838,15 @@ export function VoucherEditor({
               onClick={onPrintPdf}
             >
               <Printer size={16} />
-              <span>In / Lưu PDF</span>
+              <span>In / PDF</span>
             </button>
           </div>
 
           <div className="preview-toolbar-right">
-            <label className="compact-toggle" title="Chế độ gọn cho phiếu nhiều dòng">
+            <label
+              className="compact-toggle"
+              title="Thu gọn khoảng cách khi phiếu có nhiều buổi/dòng"
+            >
               <input
                 type="checkbox"
                 checked={compactPreview}

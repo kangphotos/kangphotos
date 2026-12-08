@@ -1,23 +1,33 @@
 import { domToPng } from 'modern-screenshot'
 
-function sanitizeFilename(input: string): string {
-  return (
-    input
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .replace(/đ/g, 'd')
-      .replace(/Đ/g, 'D')
-      .replace(/[^a-zA-Z0-9-_]+/g, '-')
-      .replace(/-+/g, '-')
-      .replace(/^-|-$/g, '')
-      .toLowerCase() || 'phieu-xac-nhan'
-  )
+function sanitizeSegment(input: string, fallback: string): string {
+  const cleaned = input
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'D')
+    .replace(/[^a-zA-Z0-9]+/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^_|_$/g, '')
+  return cleaned || fallback
+}
+
+export function buildExportBaseName(
+  brandSlug: string,
+  customerName: string,
+  issueDate: string
+): string {
+  const slug = sanitizeSegment(brandSlug || 'kangphotos', 'kangphotos').toLowerCase()
+  const customer = sanitizeSegment(customerName || 'KhachHang', 'KhachHang')
+  const dateCompact = (issueDate || '').replace(/[^0-9]/g, '')
+  return [slug, customer, dateCompact].filter(Boolean).join('_')
 }
 
 export async function exportVoucherToPng(
   element: HTMLElement,
-  voucherCode: string,
-  customerName?: string
+  brandSlug: string,
+  customerName: string,
+  issueDate: string
 ): Promise<string> {
   if (document.fonts && document.fonts.ready) {
     await document.fonts.ready
@@ -45,15 +55,14 @@ export async function exportVoucherToPng(
   try {
     dataUrl = await domToPng(element, baseOptions)
   } catch {
-    // Fallback when external webfont stylesheet cannot be fetched (e.g. offline mode)
+    // Fallback if external webfont stylesheet is unreachable offline
     dataUrl = await domToPng(element, {
       ...baseOptions,
       font: false,
     })
   }
 
-  const namePart = customerName ? `-${sanitizeFilename(customerName)}` : ''
-  const fileName = `${sanitizeFilename(voucherCode)}${namePart}.png`
+  const fileName = `${buildExportBaseName(brandSlug, customerName, issueDate)}.png`
 
   const link = document.createElement('a')
   link.download = fileName
@@ -65,17 +74,14 @@ export async function exportVoucherToPng(
   return fileName
 }
 
-export function triggerPrintPdf(voucherCode: string, customerName?: string): void {
+export function triggerPrintPdf(
+  brandSlug: string,
+  customerName: string,
+  issueDate: string
+): void {
   const prevTitle = document.title
-  const cleanTitle = [
-    'Phieu-Xac-Nhan',
-    voucherCode,
-    customerName?.trim() || '',
-  ]
-    .filter(Boolean)
-    .join(' - ')
+  document.title = buildExportBaseName(brandSlug, customerName, issueDate)
 
-  document.title = cleanTitle
   window.setTimeout(() => {
     window.print()
     window.setTimeout(() => {

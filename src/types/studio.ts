@@ -7,15 +7,29 @@ export type VoucherStatus =
 
 export type PaymentMethod = 'transfer' | 'cash' | 'card'
 
-export type DiscountType = 'amount' | 'percent'
+export interface ShootSession {
+  id: string
+  title: string // e.g. 'Nhà Gái', 'Nhà Trai'
+  date: string // YYYY-MM-DD
+  startTime: string // HH:mm
+  endTime: string // HH:mm
+  location: string // e.g. 'Hải An', 'An Đà'
+}
 
 export interface VoucherItem {
   id: string
-  name: string
-  description: string
-  unit: string
-  quantity: number
-  unitPrice: number
+  description: string // e.g. 'Photo', 'Video'
+  quantity: number // SL
+  unitPrice: number // ĐƠN GIÁ
+  discount: number // GIẢM (VNĐ)
+}
+
+export interface DepositPayment {
+  id: string
+  label: string // e.g. 'Cọc lần 1', 'Cọc lần 2'
+  date: string // YYYY-MM-DD
+  amount: number // VNĐ
+  method: PaymentMethod
 }
 
 export interface Voucher {
@@ -23,33 +37,27 @@ export interface Voucher {
   code: string
   createdAt: string
   updatedAt: string
-  issueDate: string // YYYY-MM-DD
+  issueDate: string // YYYY-MM-DD (Ngày lập)
   status: VoucherStatus
 
-  // Customer info
+  // Customer info (KHÁCH HÀNG)
   customerName: string
   customerPhone: string
   customerEmail: string
-  customerAddress: string
 
-  // Shooting schedule info
-  shootDate: string // YYYY-MM-DD
-  shootStartTime: string // HH:mm
-  shootEndTime: string // HH:mm
-  shootLocation: string
-  photographer: string
-  conceptNote: string
+  // Multi-session schedule (LỊCH CHỤP & CHI TIẾT CÁC BUỔI)
+  sessions: ShootSession[]
 
-  // Line items & financials
+  // Pricing table (MÔ TẢ, SL, ĐƠN GIÁ, GIẢM, THÀNH TIỀN)
   items: VoucherItem[]
-  discountType: DiscountType
-  discountValue: number
-  depositAmount: number
-  depositMethod: PaymentMethod
-  depositDate: string // YYYY-MM-DD
 
-  // Delivery & terms
-  deliveryDate: string // YYYY-MM-DD
+  // Service details block (NỘI DUNG DỊCH VỤ)
+  serviceDetails: string
+
+  // Deposit records (Cọc lần 1, Cọc lần 2, ...)
+  deposits: DepositPayment[]
+
+  // Terms & internal note
   terms: string
   internalNote: string
 }
@@ -57,38 +65,28 @@ export interface Voucher {
 export interface ServicePreset {
   id: string
   category: string
-  name: string
   description: string
-  unit: string
   unitPrice: number
+  defaultQuantity: number
+  detailLine?: string
 }
 
 export interface StudioSettings {
   studioName: string
-  tagline: string
-  hotline: string
-  email: string
   address: string
-  website: string
-  facebook: string
+  phone: string
+  email: string
+  brandSlug: string // e.g. 'kangphotos' for micro-footer & filenames
+  accentColor: string // e.g. '#9B2D9E'
   logoDataUrl: string | null
   codePrefix: string
-  defaultPhotographer: string
   defaultLocation: string
-  representativeName: string
-
-  // Bank & VietQR settings
-  bankBin: string // e.g. '970436' (VCB), '970422' (MB), '970407' (TCB), '970415' (VietinBank)
-  bankName: string
-  bankAccountNumber: string
-  bankAccountName: string
-  showVietQR: boolean
-  showStamp: boolean
-
-  // Default terms
+  confirmationNote: string
   defaultTerms: string
-  footerThankYou: string
+  footerLeftText: string
+  footerRightText: string
   servicePresets: ServicePreset[]
+  quickDetailSnippets: string[]
 }
 
 export type AppTab = 'editor' | 'vouchers' | 'schedule' | 'settings'

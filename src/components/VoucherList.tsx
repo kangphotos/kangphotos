@@ -67,15 +67,19 @@ export function VoucherList({
           v.code,
           v.customerName,
           v.customerPhone,
-          v.shootLocation,
-          v.photographer,
-          ...v.items.map((i) => i.name),
+          v.customerEmail,
+          v.serviceDetails,
+          ...v.sessions.map((s) => `${s.title} ${s.location} ${s.date}`),
+          ...v.items.map((i) => i.description),
         ]
           .join(' ')
           .toLowerCase()
         return haystack.includes(q)
       })
-      .sort((a, b) => b.issueDate.localeCompare(a.issueDate) || b.code.localeCompare(a.code))
+      .sort(
+        (a, b) =>
+          b.issueDate.localeCompare(a.issueDate) || b.code.localeCompare(a.code)
+      )
   }, [vouchers, query, statusFilter])
 
   const stats = useMemo(() => {
@@ -89,7 +93,7 @@ export function VoucherList({
       const t = calculateTotals(v)
       activeCount += 1
       totalRevenue += t.grandTotal
-      totalDeposited += t.deposit
+      totalDeposited += t.totalDeposit
       totalRemaining += t.remaining
     }
 
@@ -102,7 +106,7 @@ export function VoucherList({
         <div>
           <h1 className="page-title">Danh sách Phiếu Xác Nhận</h1>
           <p className="page-subtitle">
-            Theo dõi hợp đồng chụp, tình trạng đặt cọc và xuất phiếu gửi khách hàng nhanh chóng.
+            Quản lý toàn bộ phiếu dịch vụ, theo dõi cọc nhiều đợt và xuất PNG/PDF gửi khách nhanh chóng.
           </p>
         </div>
         <div className="header-actions-group">
@@ -110,7 +114,7 @@ export function VoucherList({
             type="button"
             className="btn btn-ghost"
             onClick={onExportBackup}
-            title="Sao lưu dữ liệu ra tệp JSON"
+            title="Sao lưu toàn bộ phiếu & cài đặt ra tệp JSON"
           >
             <FileDown size={16} />
             <span>Sao lưu JSON</span>
@@ -119,7 +123,7 @@ export function VoucherList({
             type="button"
             className="btn btn-ghost"
             onClick={() => fileInputRef.current?.click()}
-            title="Khôi phục danh sách phiếu từ tệp JSON"
+            title="Khôi phục từ tệp JSON"
           >
             <FileUp size={16} />
             <span>Nhập JSON</span>
@@ -149,31 +153,33 @@ export function VoucherList({
         </div>
       </div>
 
-      {/* Editorial Metrics Bar */}
+      {/* Metrics Strip */}
       <div className="metrics-strip">
         <div className="metric-cell">
           <span className="metric-label">Phiếu đang hoạt động</span>
           <strong className="metric-value">{stats.activeCount} phiếu</strong>
         </div>
         <div className="metric-cell">
-          <span className="metric-label">Tổng giá trị dịch vụ</span>
-          <strong className="metric-value">{formatVND(stats.totalRevenue)}</strong>
+          <span className="metric-label">Tổng giá trị phiếu</span>
+          <strong className="metric-value tabular-nums">
+            {formatVND(stats.totalRevenue)}
+          </strong>
         </div>
         <div className="metric-cell">
-          <span className="metric-label">Đã thu cọc &amp; thanh toán</span>
-          <strong className="metric-value metric-value--teal">
+          <span className="metric-label">Đã thu đặt cọc</span>
+          <strong className="metric-value metric-value--green tabular-nums">
             {formatVND(stats.totalDeposited)}
           </strong>
         </div>
         <div className="metric-cell">
-          <span className="metric-label">Còn phải thu</span>
-          <strong className="metric-value metric-value--accent">
+          <span className="metric-label">Số tiền còn phải thu</span>
+          <strong className="metric-value metric-value--accent tabular-nums">
             {formatVND(stats.totalRemaining)}
           </strong>
         </div>
       </div>
 
-      {/* Filter & Search Bar */}
+      {/* Search & Filter */}
       <div className="list-controls-bar">
         <div className="search-input-wrap">
           <Search size={16} />
@@ -182,7 +188,7 @@ export function VoucherList({
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Tìm theo mã phiếu, tên khách, số điện thoại, gói chụp..."
+            placeholder="Tìm theo tên khách, số điện thoại, địa điểm, dịch vụ..."
           />
         </div>
         <div className="filter-pills" role="tablist" aria-label="Lọc trạng thái">
@@ -199,7 +205,7 @@ export function VoucherList({
         </div>
       </div>
 
-      {/* Table */}
+      {/* Vouchers Table */}
       <div className="table-card">
         {filtered.length === 0 ? (
           <div className="empty-state">
@@ -220,11 +226,10 @@ export function VoucherList({
             <table className="studio-table">
               <thead>
                 <tr>
-                  <th>Mã phiếu</th>
                   <th>Khách hàng</th>
                   <th>Lịch chụp</th>
-                  <th>Dịch vụ chính</th>
-                  <th className="text-right">Tổng tiền</th>
+                  <th>Hạng mục</th>
+                  <th className="text-right">Tổng phiếu</th>
                   <th className="text-right">Còn lại</th>
                   <th>Trạng thái</th>
                   <th className="text-right">Thao tác</th>
@@ -233,8 +238,14 @@ export function VoucherList({
               <tbody>
                 {filtered.map((v) => {
                   const totals = calculateTotals(v)
-                  const mainService = v.items[0]?.name || 'Chưa có dịch vụ'
-                  const extraCount = Math.max(0, v.items.length - 1)
+                  const firstSession = v.sessions[0]
+                  const sessionNames = v.sessions
+                    .map((s) => s.title)
+                    .filter(Boolean)
+                    .join(' · ')
+                  const itemsSummary = v.items
+                    .map((i) => `${i.description} ×${i.quantity}`)
+                    .join(', ')
 
                   return (
                     <tr key={v.id}>
@@ -244,42 +255,38 @@ export function VoucherList({
                           className="code-link"
                           onClick={() => onEdit(v)}
                         >
-                          {v.code}
-                        </button>
-                        <div className="table-subtext">
-                          Lập {formatDateVN(v.issueDate)}
-                        </div>
-                      </td>
-                      <td>
-                        <div className="table-primary-text">
                           {v.customerName || 'Khách lẻ'}
-                        </div>
+                        </button>
                         <div className="table-subtext tabular-nums">
-                          {v.customerPhone || '—'}
+                          {v.customerPhone || '—'} · Lập {formatDateVN(v.issueDate)}
                         </div>
                       </td>
                       <td>
                         <div className="table-primary-text tabular-nums">
-                          {formatDateVN(v.shootDate)}
+                          {v.sessions.length} buổi
+                          {firstSession
+                            ? ` · ${formatDateVN(firstSession.date)}`
+                            : ''}
                         </div>
-                        <div className="table-subtext tabular-nums">
-                          {v.shootStartTime}
-                          {v.shootEndTime ? ` – ${v.shootEndTime}` : ''}
+                        <div className="table-subtext">
+                          {sessionNames || 'Chưa có lịch'}
                         </div>
                       </td>
                       <td>
-                        <div className="table-service-name">{mainService}</div>
-                        {extraCount > 0 && (
+                        <div className="table-service-name">
+                          {itemsSummary || 'Chưa có hạng mục'}
+                        </div>
+                        {v.serviceDetails.trim() && (
                           <div className="table-subtext">
-                            +{extraCount} hạng mục khác
+                            {v.serviceDetails.split('\n')[0]}
                           </div>
                         )}
                       </td>
                       <td className="text-right tabular-nums">
                         <strong>{formatVND(totals.grandTotal)}</strong>
-                        {totals.deposit > 0 && (
+                        {totals.totalDeposit > 0 && (
                           <div className="table-subtext">
-                            Cọc: {formatVND(totals.deposit)}
+                            Đã cọc: {formatVND(totals.totalDeposit)}
                           </div>
                         )}
                       </td>
@@ -296,7 +303,7 @@ export function VoucherList({
                       </td>
                       <td>
                         <select
-                          aria-label={`Trạng thái phiếu ${v.code}`}
+                          aria-label={`Trạng thái phiếu ${v.customerName || v.code}`}
                           className={`status-select ${STATUS_META[v.status].badgeClass}`}
                           value={v.status}
                           onChange={(e) =>

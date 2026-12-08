@@ -1,69 +1,45 @@
 import type {
-  DiscountType,
   PaymentMethod,
   Voucher,
+  VoucherItem,
   VoucherStatus,
 } from '../types/studio'
 
 export const STATUS_META: Record<
   VoucherStatus,
-  { label: string; stampText: string; badgeClass: string; color: string }
+  { label: string; badgeClass: string; color: string }
 > = {
   pending: {
     label: 'Chờ đặt cọc',
-    stampText: 'CHỜ XÁC NHẬN CỌC',
     badgeClass: 'badge-pending',
     color: '#B45309',
   },
   deposited: {
     label: 'Đã đặt cọc',
-    stampText: 'ĐÃ XÁC NHẬN LỊCH',
     badgeClass: 'badge-deposited',
-    color: '#0F766E',
+    color: '#9B2D9E',
   },
   shot: {
-    label: 'Đã chụp — Chờ giao ảnh',
-    stampText: 'ĐANG HẬU KỲ',
+    label: 'Đã chụp — Hậu kỳ',
     badgeClass: 'badge-shot',
-    color: '#3730A3',
+    color: '#2563EB',
   },
   completed: {
-    label: 'Hoàn tất thanh toán',
-    stampText: 'ĐÃ HOÀN TẤT',
+    label: 'Hoàn tất',
     badgeClass: 'badge-completed',
-    color: '#166534',
+    color: '#15803D',
   },
   cancelled: {
     label: 'Đã huỷ',
-    stampText: 'ĐÃ HUỶ PHIẾU',
     badgeClass: 'badge-cancelled',
-    color: '#991B1B',
+    color: '#B91C1C',
   },
 }
 
 export const PAYMENT_METHOD_LABEL: Record<PaymentMethod, string> = {
-  transfer: 'Chuyển khoản ngân hàng',
-  cash: 'Tiền mặt tại Studio',
-  card: 'Quẹt thẻ / POS',
-}
-
-export const VIETNAM_BANKS = [
-  { bin: '970422', name: 'MB Bank (Quân Đội)' },
-  { bin: '970436', name: 'Vietcombank (VCB)' },
-  { bin: '970407', name: 'Techcombank (TCB)' },
-  { bin: '970415', name: 'VietinBank' },
-  { bin: '970418', name: 'BIDV' },
-  { bin: '970416', name: 'ACB (Á Châu)' },
-  { bin: '970423', name: 'TPBank' },
-  { bin: '970432', name: 'VPBank' },
-  { bin: '970403', name: 'Sacombank' },
-  { bin: '970441', name: 'VIB' },
-  { bin: '970405', name: 'Agribank' },
-]
-
-export function formatVND(amount: number): string {
-  const safe = Number.isFinite(amount) ? Math.round(amount) : 0
-  return `${new Intl.NumberFormat('vi-VN').format(safe)}\u00A0₫`
+  transfer: 'Chuyển khoản',
+  cash: 'Tiền mặt',
+  card: 'Quẹt thẻ',
 }
 
 export function formatNumber(amount: number): string {
@@ -71,41 +47,47 @@ export function formatNumber(amount: number): string {
   return new Intl.NumberFormat('vi-VN').format(safe)
 }
 
-export function calculateTotals(voucher: Pick<Voucher, 'items' | 'discountType' | 'discountValue' | 'depositAmount'>) {
-  const subtotal = voucher.items.reduce(
-    (sum, item) => sum + Math.max(0, item.quantity) * Math.max(0, item.unitPrice),
+export function formatVND(amount: number): string {
+  return `${formatNumber(amount)}\u00A0₫`
+}
+
+export function calculateLineTotal(item: Pick<VoucherItem, 'quantity' | 'unitPrice' | 'discount'>): number {
+  const qty = Math.max(0, Number.isFinite(item.quantity) ? item.quantity : 0)
+  const price = Math.max(0, Number.isFinite(item.unitPrice) ? item.unitPrice : 0)
+  const discount = Math.max(0, Number.isFinite(item.discount) ? item.discount : 0)
+  return Math.max(0, Math.round(qty * price - discount))
+}
+
+export function calculateTotals(
+  voucher: Pick<Voucher, 'items' | 'deposits'>
+) {
+  let subtotal = 0
+  let totalDiscount = 0
+  let grandTotal = 0
+
+  for (const item of voucher.items) {
+    const qty = Math.max(0, Number.isFinite(item.quantity) ? item.quantity : 0)
+    const price = Math.max(0, Number.isFinite(item.unitPrice) ? item.unitPrice : 0)
+    const gross = Math.round(qty * price)
+    const disc = Math.min(gross, Math.max(0, Math.round(item.discount || 0)))
+    subtotal += gross
+    totalDiscount += disc
+    grandTotal += gross - disc
+  }
+
+  const totalDeposit = voucher.deposits.reduce(
+    (sum, dep) => sum + Math.max(0, Math.round(dep.amount || 0)),
     0
   )
-
-  const discountAmount = calculateDiscountAmount(
-    subtotal,
-    voucher.discountType,
-    voucher.discountValue
-  )
-  const grandTotal = Math.max(0, subtotal - discountAmount)
-  const deposit = Math.max(0, Math.min(voucher.depositAmount, grandTotal * 10))
-  const remaining = Math.max(0, grandTotal - deposit)
+  const remaining = Math.max(0, grandTotal - totalDeposit)
 
   return {
     subtotal,
-    discountAmount,
+    totalDiscount,
     grandTotal,
-    deposit,
+    totalDeposit,
     remaining,
   }
-}
-
-export function calculateDiscountAmount(
-  subtotal: number,
-  discountType: DiscountType,
-  discountValue: number
-): number {
-  const val = Math.max(0, Number.isFinite(discountValue) ? discountValue : 0)
-  if (discountType === 'percent') {
-    const pct = Math.min(100, val)
-    return Math.round((subtotal * pct) / 100)
-  }
-  return Math.min(subtotal, Math.round(val))
 }
 
 export function formatDateVN(dateStr: string): string {
@@ -132,6 +114,20 @@ export function formatWeekdayVN(dateStr: string): string {
   return days[date.getDay()]
 }
 
+export function formatFullDateVN(dateStr: string): string {
+  if (!dateStr) return '—'
+  const weekday = formatWeekdayVN(dateStr)
+  const formatted = formatDateVN(dateStr)
+  return weekday ? `${weekday}, ${formatted}` : formatted
+}
+
+export function formatTimeRange(startTime: string, endTime: string): string {
+  const s = startTime.trim()
+  const e = endTime.trim()
+  if (s && e) return `${s} – ${e}`
+  return s || e || '—'
+}
+
 export function getTodayISO(): string {
   const now = new Date()
   const y = now.getFullYear()
@@ -150,10 +146,15 @@ export function addDaysISO(baseISO: string, days: number): string {
   return `${y}-${m}-${d}`
 }
 
-export function generateVoucherCode(prefix: string, existingCodes: string[]): string {
-  const now = new Date()
-  const ym = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}`
-  const cleanPrefix = (prefix || 'KP').toUpperCase().replace(/[^A-Z0-9]/g, '') || 'KP'
+export function generateVoucherCode(
+  prefix: string,
+  existingCodes: string[],
+  issueDate?: string
+): string {
+  const baseDate = issueDate && issueDate.length >= 7 ? issueDate : getTodayISO()
+  const ym = baseDate.slice(0, 7).replace('-', '')
+  const cleanPrefix =
+    (prefix || 'KP').toUpperCase().replace(/[^A-Z0-9]/g, '') || 'KP'
   const base = `${cleanPrefix}-${ym}-`
 
   let maxNum = 0
@@ -175,68 +176,17 @@ export function generateId(): string {
   return `id-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`
 }
 
-const DIGITS = ['không', 'một', 'hai', 'ba', 'bốn', 'năm', 'sáu', 'bảy', 'tám', 'chín']
-
-function readThreeDigits(num: number, isFirstGroup: boolean): string {
-  const hundred = Math.floor(num / 100)
-  const ten = Math.floor((num % 100) / 10)
-  const unit = num % 10
-  const parts: string[] = []
-
-  if (hundred > 0 || !isFirstGroup) {
-    parts.push(`${DIGITS[hundred]} trăm`)
+export function hexToSoftTint(hex: string): string {
+  const normalized = hex.trim().toLowerCase()
+  if (normalized === '#9b2d9e' || normalized === '#932b9b') {
+    return '#F8E7F9'
   }
-
-  if (ten > 1) {
-    parts.push(`${DIGITS[ten]} mươi`)
-    if (unit === 1) {
-      parts.push('mốt')
-    } else if (unit === 5) {
-      parts.push('lăm')
-    } else if (unit > 0) {
-      parts.push(DIGITS[unit])
-    }
-  } else if (ten === 1) {
-    parts.push('mười')
-    if (unit === 5) {
-      parts.push('lăm')
-    } else if (unit > 0) {
-      parts.push(DIGITS[unit])
-    }
-  } else if (ten === 0 && unit > 0) {
-    if (hundred > 0 || !isFirstGroup) {
-      parts.push('lẻ')
-    }
-    parts.push(DIGITS[unit])
-  }
-
-  return parts.join(' ')
-}
-
-export function numberToVietnameseWords(amount: number): string {
-  const n = Math.round(Math.abs(amount))
-  if (n === 0) return 'Không đồng'
-
-  const scales = ['', 'nghìn', 'triệu', 'tỷ', 'nghìn tỷ']
-  const groups: number[] = []
-  let temp = n
-  while (temp > 0) {
-    groups.push(temp % 1000)
-    temp = Math.floor(temp / 1000)
-  }
-
-  const words: string[] = []
-  for (let i = groups.length - 1; i >= 0; i--) {
-    const g = groups[i]
-    if (g > 0) {
-      const isFirst = words.length === 0
-      const text = readThreeDigits(g, isFirst)
-      const scale = scales[i] ? ` ${scales[i]}` : ''
-      words.push(`${text}${scale}`)
-    }
-  }
-
-  const joined = words.join(' ').trim()
-  const capitalized = joined.charAt(0).toUpperCase() + joined.slice(1)
-  return `${capitalized} đồng chẵn`
+  const clean = normalized.replace('#', '')
+  if (!/^[0-9a-f]{6}$/.test(clean)) return '#F8E7F9'
+  const r = Number.parseInt(clean.slice(0, 2), 16)
+  const g = Number.parseInt(clean.slice(2, 4), 16)
+  const b = Number.parseInt(clean.slice(4, 6), 16)
+  // Blend 11% accent with 89% white for soft pastel tint
+  const mix = (c: number) => Math.round(c * 0.11 + 255 * 0.89)
+  return `rgb(${mix(r)}, ${mix(g)}, ${mix(b)})`
 }

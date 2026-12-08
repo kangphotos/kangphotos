@@ -79,12 +79,10 @@ export function App() {
     setToasts((prev) => prev.filter((t) => t.id !== id))
   }, [])
 
-  // Persist vouchers on change
   useEffect(() => {
     saveVouchers(vouchers)
   }, [vouchers])
 
-  // Persist settings on change
   useEffect(() => {
     saveStudioSettings(settings)
   }, [settings])
@@ -99,7 +97,8 @@ export function App() {
         activeVoucher.code.trim() ||
         generateVoucherCode(
           settings.codePrefix,
-          vouchers.map((v) => v.code)
+          vouchers.map((v) => v.code),
+          activeVoucher.issueDate
         ),
       updatedAt: nowIso,
     }
@@ -113,10 +112,11 @@ export function App() {
       return [normalized, ...prev]
     })
 
+    const displayName = normalized.customerName.trim() || normalized.code
     addToast(
       isExistingActive
-        ? `Đã cập nhật phiếu ${normalized.code}`
-        : `Đã lưu phiếu mới ${normalized.code}`
+        ? `Đã cập nhật phiếu của ${displayName}`
+        : `Đã lưu phiếu mới của ${displayName}`
     )
   }, [activeVoucher, isExistingActive, settings.codePrefix, vouchers, addToast])
 
@@ -129,7 +129,7 @@ export function App() {
       const blank = createBlankVoucher(settings, nextCode, shootDate)
       setActiveVoucher(blank)
       setActiveTab('editor')
-      addToast(`Đã khởi tạo phiếu mới ${nextCode}`, 'info')
+      addToast(`Đã khởi tạo phiếu mới (${nextCode})`, 'info')
     },
     [settings, vouchers, addToast]
   )
@@ -152,10 +152,11 @@ export function App() {
         code: nextCode,
         issueDate: getTodayISO(),
         status: 'pending',
-        depositAmount: 0,
         createdAt: nowIso,
         updatedAt: nowIso,
+        sessions: voucher.sessions.map((s) => ({ ...s, id: generateId() })),
         items: voucher.items.map((item) => ({ ...item, id: generateId() })),
+        deposits: [],
       }
       setVouchers((prev) => [duplicated, ...prev])
       setActiveVoucher(duplicated)
@@ -179,7 +180,7 @@ export function App() {
         }
       }
       if (target) {
-        addToast(`Đã xoá phiếu ${target.code}`, 'info')
+        addToast(`Đã xoá phiếu ${target.customerName || target.code}`, 'info')
       }
     },
     [vouchers, activeVoucher.id, settings, addToast]
@@ -208,10 +209,11 @@ export function App() {
       try {
         const fileName = await exportVoucherToPng(
           element,
-          activeVoucher.code,
-          activeVoucher.customerName
+          settings.brandSlug,
+          activeVoucher.customerName,
+          activeVoucher.issueDate
         )
-        addToast(`Đã xuất ảnh PNG: ${fileName}`)
+        addToast(`Đã xuất PNG: ${fileName}`)
       } catch (err) {
         console.error(err)
         addToast('Không thể xuất PNG. Vui lòng thử lại.', 'error')
@@ -219,7 +221,13 @@ export function App() {
         setIsExportingPng(false)
       }
     },
-    [activeVoucher.code, activeVoucher.customerName, isExportingPng, addToast]
+    [
+      settings.brandSlug,
+      activeVoucher.customerName,
+      activeVoucher.issueDate,
+      isExportingPng,
+      addToast,
+    ]
   )
 
   const handleQuickExportPng = useCallback(
@@ -232,10 +240,11 @@ export function App() {
           if (hiddenExportRef.current) {
             const fileName = await exportVoucherToPng(
               hiddenExportRef.current,
-              voucher.code,
-              voucher.customerName
+              settings.brandSlug,
+              voucher.customerName,
+              voucher.issueDate
             )
-            addToast(`Đã xuất ảnh PNG: ${fileName}`)
+            addToast(`Đã xuất PNG: ${fileName}`)
           }
         } catch (err) {
           console.error(err)
@@ -246,20 +255,27 @@ export function App() {
         }
       }, 150)
     },
-    [isExportingPng, addToast]
+    [isExportingPng, settings.brandSlug, addToast]
   )
 
-  const handlePrintPdf = useCallback((voucher: Voucher) => {
-    setExportVoucherTarget(voucher)
-    window.setTimeout(() => {
-      triggerPrintPdf(voucher.code, voucher.customerName)
-    }, 100)
-  }, [])
+  const handlePrintPdf = useCallback(
+    (voucher: Voucher) => {
+      setExportVoucherTarget(voucher)
+      window.setTimeout(() => {
+        triggerPrintPdf(
+          settings.brandSlug,
+          voucher.customerName,
+          voucher.issueDate
+        )
+      }, 100)
+    },
+    [settings.brandSlug]
+  )
 
   const handleSaveSettings = useCallback(
     (next: StudioSettings) => {
       setSettings(next)
-      addToast('Đã lưu cài đặt KangPhotos Studio')
+      addToast('Đã lưu cài đặt Studio')
     },
     [addToast]
   )
@@ -267,8 +283,8 @@ export function App() {
   const handleExportBackup = useCallback(() => {
     const payload = {
       exportedAt: new Date().toISOString(),
-      app: 'KangPhotos Studio',
-      version: 1,
+      app: 'KangPhotos',
+      version: 2,
       settings,
       vouchers,
     }
@@ -304,7 +320,7 @@ export function App() {
           if (parsed.settings && typeof parsed.settings === 'object') {
             setSettings((prev) => ({ ...prev, ...parsed.settings }))
           }
-          addToast('Đã khôi phục dữ liệu từ tệp JSON thành công')
+          addToast('Đã khôi phục dữ liệu từ tệp JSON')
         } catch {
           addToast('Tệp JSON không hợp lệ', 'error')
         }

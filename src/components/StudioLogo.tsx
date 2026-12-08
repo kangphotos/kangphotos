@@ -7,7 +7,7 @@ interface StudioLogoProps {
 export function StudioLogo({
   logoDataUrl,
   studioName,
-  size = 52,
+  size = 54,
 }: StudioLogoProps) {
   if (logoDataUrl) {
     return (
@@ -20,6 +20,12 @@ export function StudioLogo({
     )
   }
 
+  const label = (studioName || 'Kangphotos').trim()
+  const displayWord =
+    label.length <= 12
+      ? label.charAt(0).toUpperCase() + label.slice(1).toLowerCase()
+      : 'Kangphotos'
+
   return (
     <svg
       width={size}
@@ -30,25 +36,31 @@ export function StudioLogo({
       aria-label={studioName}
       className="studio-logo-svg"
     >
-      <rect width="64" height="64" rx="12" fill="#1C1B19" />
-      <rect
-        x="4.5"
-        y="4.5"
-        width="55"
-        height="55"
-        rx="8.5"
-        stroke="#C5A068"
-        strokeWidth="1.25"
-        strokeOpacity="0.8"
-      />
-      <circle cx="32" cy="32" r="16.5" stroke="#C5A068" strokeWidth="1.35" />
-      <path
-        d="M25.5 22.5V41.5M25.5 32L37.5 22.5M30.5 28.2L39 41.5"
-        stroke="#FBF8F3"
-        strokeWidth="2.5"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
+      <rect width="64" height="64" rx="12" fill="#09090B" />
+      <text
+        x="32"
+        y="27"
+        textAnchor="middle"
+        fill="#E4E4E7"
+        fontFamily="'Playfair Display', Georgia, serif"
+        fontStyle="italic"
+        fontSize="7.4"
+        letterSpacing="0.2"
+      >
+        Taken by
+      </text>
+      <text
+        x="32"
+        y="40"
+        textAnchor="middle"
+        fill="#FFFFFF"
+        fontFamily="'Playfair Display', Georgia, serif"
+        fontWeight="700"
+        fontSize="10"
+        letterSpacing="-0.2"
+      >
+        {displayWord}
+      </text>
     </svg>
   )
 }

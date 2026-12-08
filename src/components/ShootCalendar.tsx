@@ -6,12 +6,12 @@ import {
   Clock,
   MapPin,
   Phone,
-  User,
 } from 'lucide-react'
-import type { Voucher } from '../types/studio'
+import type { ShootSession, Voucher } from '../types/studio'
 import {
   calculateTotals,
   formatDateVN,
+  formatTimeRange,
   formatVND,
   formatWeekdayVN,
   getTodayISO,
@@ -22,6 +22,12 @@ interface ShootCalendarProps {
   vouchers: Voucher[]
   onEditVoucher: (voucher: Voucher) => void
   onCreateForDate: (dateISO: string) => void
+}
+
+interface CalendarSessionItem {
+  voucher: Voucher
+  session: ShootSession
+  sessionIndex: number
 }
 
 const WEEKDAYS = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN']
@@ -42,16 +48,20 @@ export function ShootCalendar({
   const [viewMonth, setViewMonth] = useState(now.getMonth())
   const [selectedDate, setSelectedDate] = useState(todayISO)
 
-  const bookingsByDate = useMemo(() => {
-    const map = new Map<string, Voucher[]>()
-    for (const v of vouchers) {
-      if (!v.shootDate) continue
-      const existing = map.get(v.shootDate) ?? []
-      existing.push(v)
-      map.set(v.shootDate, existing)
+  const sessionsByDate = useMemo(() => {
+    const map = new Map<string, CalendarSessionItem[]>()
+    for (const voucher of vouchers) {
+      voucher.sessions.forEach((session, idx) => {
+        if (!session.date) return
+        const existing = map.get(session.date) ?? []
+        existing.push({ voucher, session, sessionIndex: idx + 1 })
+        map.set(session.date, existing)
+      })
     }
     for (const [, list] of map) {
-      list.sort((a, b) => a.shootStartTime.localeCompare(b.shootStartTime))
+      list.sort((a, b) =>
+        a.session.startTime.localeCompare(b.session.startTime)
+      )
     }
     return map
   }, [vouchers])
@@ -59,10 +69,9 @@ export function ShootCalendar({
   const calendarCells = useMemo(() => {
     const firstDay = new Date(viewYear, viewMonth, 1)
     const daysInMonth = new Date(viewYear, viewMonth + 1, 0).getDate()
-    // Monday-first offset: Mon=0 ... Sun=6
     const startOffset = (firstDay.getDay() + 6) % 7
-
     const prevMonthDays = new Date(viewYear, viewMonth, 0).getDate()
+
     const cells: Array<{
       iso: string
       day: number
@@ -73,7 +82,11 @@ export function ShootCalendar({
       const d = prevMonthDays - i
       const prevDate = new Date(viewYear, viewMonth - 1, d)
       cells.push({
-        iso: toISO(prevDate.getFullYear(), prevDate.getMonth(), prevDate.getDate()),
+        iso: toISO(
+          prevDate.getFullYear(),
+          prevDate.getMonth(),
+          prevDate.getDate()
+        ),
         day: d,
         inCurrentMonth: false,
       })
@@ -92,7 +105,11 @@ export function ShootCalendar({
     for (let d = 1; d <= remaining; d++) {
       const nextDate = new Date(viewYear, viewMonth + 1, d)
       cells.push({
-        iso: toISO(nextDate.getFullYear(), nextDate.getMonth(), nextDate.getDate()),
+        iso: toISO(
+          nextDate.getFullYear(),
+          nextDate.getMonth(),
+          nextDate.getDate()
+        ),
         day: d,
         inCurrentMonth: false,
       })
@@ -101,17 +118,25 @@ export function ShootCalendar({
     return cells
   }, [viewYear, viewMonth])
 
-  const selectedDayBookings = bookingsByDate.get(selectedDate) ?? []
+  const selectedDaySessions = sessionsByDate.get(selectedDate) ?? []
 
-  const upcomingBookings = useMemo(() => {
-    return vouchers
-      .filter((v) => v.status !== 'cancelled' && v.shootDate >= todayISO)
+  const upcomingSessions = useMemo(() => {
+    const list: CalendarSessionItem[] = []
+    for (const voucher of vouchers) {
+      if (voucher.status === 'cancelled') continue
+      voucher.sessions.forEach((session, idx) => {
+        if (session.date && session.date >= todayISO) {
+          list.push({ voucher, session, sessionIndex: idx + 1 })
+        }
+      })
+    }
+    return list
       .sort(
         (a, b) =>
-          a.shootDate.localeCompare(b.shootDate) ||
-          a.shootStartTime.localeCompare(b.shootStartTime)
+          a.session.date.localeCompare(b.session.date) ||
+          a.session.startTime.localeCompare(b.session.startTime)
       )
-      .slice(0, 6)
+      .slice(0, 8)
   }, [vouchers, todayISO])
 
   const goToPrevMonth = () => {
@@ -145,7 +170,7 @@ export function ShootCalendar({
         <div>
           <h1 className="page-title">Lịch Chụp Studio</h1>
           <p className="page-subtitle">
-            Quản lý lịch hẹn chụp theo tháng, xem nhanh ekip và tạo phiếu xác nhận cho từng ngày.
+            Hiển thị từng buổi chụp từ tất cả phiếu xác nhận — theo dõi khung giờ, địa điểm và đặt lịch mới theo ngày.
           </p>
         </div>
         <button
@@ -202,7 +227,7 @@ export function ShootCalendar({
 
           <div className="calendar-grid">
             {calendarCells.map((cell) => {
-              const items = bookingsByDate.get(cell.iso) ?? []
+              const items = sessionsByDate.get(cell.iso) ?? []
               const isToday = cell.iso === todayISO
               const isSelected = cell.iso === selectedDate
 
@@ -234,19 +259,24 @@ export function ShootCalendar({
                     )}
                   </div>
                   <div className="calendar-cell-events">
-                    {items.slice(0, 3).map((booking) => (
+                    {items.slice(0, 3).map((entry) => (
                       <div
-                        key={booking.id}
-                        className={`calendar-event-pill ${STATUS_META[booking.status].badgeClass}`}
-                        title={`${booking.shootStartTime} - ${booking.customerName}`}
+                        key={entry.session.id}
+                        className={`calendar-event-pill ${STATUS_META[entry.voucher.status].badgeClass}`}
+                        title={`${entry.session.startTime} · ${entry.voucher.customerName} (${entry.session.title})`}
                       >
-                        <span className="tabular-nums">{booking.shootStartTime}</span>{' '}
-                        <span>{booking.customerName || booking.code}</span>
+                        <span className="tabular-nums">
+                          {entry.session.startTime}
+                        </span>{' '}
+                        <span>
+                          {entry.voucher.customerName || entry.voucher.code}
+                          {entry.session.title ? ` · ${entry.session.title}` : ''}
+                        </span>
                       </div>
                     ))}
                     {items.length > 3 && (
                       <div className="calendar-more-label">
-                        +{items.length - 3} lịch khác
+                        +{items.length - 3} buổi khác
                       </div>
                     )}
                   </div>
@@ -256,7 +286,7 @@ export function ShootCalendar({
           </div>
         </div>
 
-        {/* Right Side: Selected Date & Upcoming Agenda */}
+        {/* Sidebar: Selected Date & Upcoming */}
         <aside className="calendar-sidebar">
           <div className="agenda-card">
             <div className="agenda-card-header">
@@ -264,7 +294,9 @@ export function ShootCalendar({
                 <div className="agenda-kicker">
                   {formatWeekdayVN(selectedDate)}
                 </div>
-                <h2 className="agenda-date-title">{formatDateVN(selectedDate)}</h2>
+                <h2 className="agenda-date-title">
+                  {formatDateVN(selectedDate)}
+                </h2>
               </div>
               <button
                 type="button"
@@ -276,62 +308,61 @@ export function ShootCalendar({
               </button>
             </div>
 
-            {selectedDayBookings.length === 0 ? (
+            {selectedDaySessions.length === 0 ? (
               <div className="agenda-empty">
-                Không có ca chụp nào trong ngày này. Nhấn “Thêm lịch” để tạo phiếu xác nhận mới.
+                Không có buổi chụp nào trong ngày này. Nhấn “Thêm lịch” để tạo phiếu mới.
               </div>
             ) : (
               <div className="agenda-list">
-                {selectedDayBookings.map((booking) => {
-                  const totals = calculateTotals(booking)
-                  const meta = STATUS_META[booking.status]
+                {selectedDaySessions.map((entry) => {
+                  const totals = calculateTotals(entry.voucher)
+                  const meta = STATUS_META[entry.voucher.status]
                   return (
                     <div
-                      key={booking.id}
+                      key={entry.session.id}
                       className="agenda-booking-item"
-                      onClick={() => onEditVoucher(booking)}
+                      onClick={() => onEditVoucher(entry.voucher)}
                       role="button"
                       tabIndex={0}
                       onKeyDown={(e) => {
                         if (e.key === 'Enter' || e.key === ' ') {
                           e.preventDefault()
-                          onEditVoucher(booking)
+                          onEditVoucher(entry.voucher)
                         }
                       }}
                     >
                       <div className="agenda-booking-top">
                         <span className="agenda-time tabular-nums">
                           <Clock size={13} />
-                          {booking.shootStartTime}
-                          {booking.shootEndTime ? ` – ${booking.shootEndTime}` : ''}
+                          {formatTimeRange(
+                            entry.session.startTime,
+                            entry.session.endTime
+                          )}
                         </span>
                         <span className={`status-badge ${meta.badgeClass}`}>
                           {meta.label}
                         </span>
                       </div>
                       <div className="agenda-customer">
-                        {booking.customerName || 'Khách lẻ'}
+                        {entry.voucher.customerName || 'Khách lẻ'}{' '}
+                        <span className="agenda-session-tag">
+                          Buổi {entry.sessionIndex}: {entry.session.title}
+                        </span>
                       </div>
                       <div className="agenda-meta-row">
                         <Phone size={12} />
                         <span className="tabular-nums">
-                          {booking.customerPhone || '—'}
+                          {entry.voucher.customerPhone || '—'}
                         </span>
                       </div>
                       <div className="agenda-meta-row">
                         <MapPin size={12} />
-                        <span>{booking.shootLocation || 'Tại Studio'}</span>
+                        <span>{entry.session.location || '—'}</span>
                       </div>
-                      {booking.photographer && (
-                        <div className="agenda-meta-row">
-                          <User size={12} />
-                          <span>{booking.photographer}</span>
-                        </div>
-                      )}
                       <div className="agenda-booking-footer">
-                        <span className="agenda-code">{booking.code}</span>
+                        <span className="agenda-code">{entry.voucher.code}</span>
                         <strong className="tabular-nums">
-                          {formatVND(totals.grandTotal)}
+                          Còn lại: {formatVND(totals.remaining)}
                         </strong>
                       </div>
                     </div>
@@ -342,38 +373,41 @@ export function ShootCalendar({
           </div>
 
           <div className="agenda-card">
-            <h3 className="agenda-section-title">Lịch chụp sắp tới</h3>
-            {upcomingBookings.length === 0 ? (
-              <div className="agenda-empty">Chưa có lịch chụp sắp tới.</div>
+            <h3 className="agenda-section-title">Các buổi chụp sắp tới</h3>
+            {upcomingSessions.length === 0 ? (
+              <div className="agenda-empty">Chưa có buổi chụp sắp tới.</div>
             ) : (
               <div className="upcoming-list">
-                {upcomingBookings.map((booking) => (
+                {upcomingSessions.map((entry) => (
                   <button
-                    key={booking.id}
+                    key={entry.session.id}
                     type="button"
                     className="upcoming-row"
-                    onClick={() => onEditVoucher(booking)}
+                    onClick={() => onEditVoucher(entry.voucher)}
                   >
                     <div className="upcoming-date-col">
                       <span className="tabular-nums">
-                        {formatDateVN(booking.shootDate).slice(0, 5)}
+                        {formatDateVN(entry.session.date).slice(0, 5)}
                       </span>
                       <small className="tabular-nums">
-                        {booking.shootStartTime}
+                        {entry.session.startTime}
                       </small>
                     </div>
                     <div className="upcoming-info-col">
                       <div className="upcoming-name">
-                        {booking.customerName || booking.code}
+                        {entry.voucher.customerName || entry.voucher.code} ·{' '}
+                        {entry.session.title}
                       </div>
                       <div className="upcoming-service">
-                        {booking.items[0]?.name || booking.shootLocation}
+                        {entry.session.location || 'Chưa rõ địa điểm'}
                       </div>
                     </div>
                     <span
                       className="upcoming-dot"
-                      style={{ background: STATUS_META[booking.status].color }}
-                      title={STATUS_META[booking.status].label}
+                      style={{
+                        background: STATUS_META[entry.voucher.status].color,
+                      }}
+                      title={STATUS_META[entry.voucher.status].label}
                     />
                   </button>
                 ))}

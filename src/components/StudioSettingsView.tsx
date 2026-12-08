@@ -1,8 +1,9 @@
 import { useRef, useState } from 'react'
 import {
   Building2,
-  Landmark,
+  FileText,
   Layers,
+  Palette,
   Plus,
   RotateCcw,
   Save,
@@ -10,7 +11,7 @@ import {
   Upload,
 } from 'lucide-react'
 import type { ServicePreset, StudioSettings } from '../types/studio'
-import { formatVND, generateId, VIETNAM_BANKS } from '../utils/format'
+import { formatVND, generateId } from '../utils/format'
 import { DEFAULT_STUDIO_SETTINGS } from '../utils/storage'
 import { StudioLogo } from './StudioLogo'
 
@@ -18,6 +19,14 @@ interface StudioSettingsViewProps {
   settings: StudioSettings
   onSave: (next: StudioSettings) => void
 }
+
+const ACCENT_SWATCHES = [
+  { label: 'KangPhotos Magenta', hex: '#9B2D9E' },
+  { label: 'Rose Berry', hex: '#BE185D' },
+  { label: 'Classic Charcoal', hex: '#18181B' },
+  { label: 'Royal Indigo', hex: '#4338CA' },
+  { label: 'Studio Teal', hex: '#0F766E' },
+]
 
 export function StudioSettingsView({
   settings,
@@ -53,11 +62,11 @@ export function StudioSettingsView({
   const addPreset = () => {
     const next: ServicePreset = {
       id: generateId(),
-      category: 'Gói chụp mới',
-      name: 'Tên gói dịch vụ mới',
-      description: 'Mô tả quyền lợi gói chụp...',
-      unit: 'Gói',
-      unitPrice: 1500000,
+      category: 'Dịch vụ mới',
+      description: 'Tên dịch vụ mới',
+      unitPrice: 3000000,
+      defaultQuantity: 1,
+      detailLine: '',
     }
     updateField('servicePresets', [...draft.servicePresets, next])
   }
@@ -78,9 +87,9 @@ export function StudioSettingsView({
     <div className="page-container no-print">
       <div className="page-header-row">
         <div>
-          <h1 className="page-title">Cài đặt KangPhotos Studio</h1>
+          <h1 className="page-title">Cài đặt Studio</h1>
           <p className="page-subtitle">
-            Tuỳ chỉnh thông tin thương hiệu, tài khoản VietQR, quy định mặc định và bảng giá gói chụp.
+            Tuỳ chỉnh thông tin KangPhotos, logo, màu nhấn phiếu, điều khoản mặc định và bảng giá nhanh.
           </p>
         </div>
         <div className="header-actions-group">
@@ -105,24 +114,24 @@ export function StudioSettingsView({
       </div>
 
       <div className="settings-grid">
-        {/* Left column: Studio Identity + Bank & VietQR */}
+        {/* Left column: Studio Identity & Theme */}
         <div className="settings-col">
           <section className="form-section">
             <div className="form-section-head">
               <Building2 size={16} />
-              <h2>Thương hiệu &amp; Liên hệ Studio</h2>
+              <h2>Thông tin Studio trên phiếu</h2>
             </div>
 
             <div className="logo-upload-row">
               <StudioLogo
                 logoDataUrl={draft.logoDataUrl}
                 studioName={draft.studioName}
-                size={64}
+                size={60}
               />
               <div className="logo-upload-controls">
-                <div className="logo-upload-title">Logo hiển thị trên phiếu</div>
+                <div className="logo-upload-title">Logo hiển thị góc trái phiếu</div>
                 <div className="logo-upload-hint">
-                  Khuyên dùng ảnh PNG nền trong hoặc vuông (tỉ lệ 1:1).
+                  Mặc định dùng logo vuông đen “Taken by Kangphotos”. Có thể tải ảnh PNG/JPG vuông.
                 </div>
                 <div className="logo-upload-buttons">
                   <button
@@ -168,40 +177,12 @@ export function StudioSettingsView({
                 />
               </label>
               <label className="field">
-                <span>Tiền tố mã phiếu</span>
+                <span>Định danh (tên file xuất PNG)</span>
                 <input
                   type="text"
-                  value={draft.codePrefix}
-                  onChange={(e) => updateField('codePrefix', e.target.value)}
-                  placeholder="KP"
-                />
-              </label>
-            </div>
-
-            <label className="field">
-              <span>Slogan / Tagline</span>
-              <input
-                type="text"
-                value={draft.tagline}
-                onChange={(e) => updateField('tagline', e.target.value)}
-              />
-            </label>
-
-            <div className="form-grid-2">
-              <label className="field">
-                <span>Hotline</span>
-                <input
-                  type="text"
-                  value={draft.hotline}
-                  onChange={(e) => updateField('hotline', e.target.value)}
-                />
-              </label>
-              <label className="field">
-                <span>Email booking</span>
-                <input
-                  type="email"
-                  value={draft.email}
-                  onChange={(e) => updateField('email', e.target.value)}
+                  value={draft.brandSlug}
+                  onChange={(e) => updateField('brandSlug', e.target.value)}
+                  placeholder="kangphotos"
                 />
               </label>
             </div>
@@ -212,43 +193,32 @@ export function StudioSettingsView({
                 type="text"
                 value={draft.address}
                 onChange={(e) => updateField('address', e.target.value)}
+                placeholder="435 Ngô Gia Tự - Hải An - Hải Phòng"
               />
             </label>
 
             <div className="form-grid-2">
               <label className="field">
-                <span>Website</span>
+                <span>Số điện thoại</span>
                 <input
                   type="text"
-                  value={draft.website}
-                  onChange={(e) => updateField('website', e.target.value)}
+                  value={draft.phone}
+                  onChange={(e) => updateField('phone', e.target.value)}
                 />
               </label>
               <label className="field">
-                <span>Người đại diện ký phiếu</span>
+                <span>Email</span>
                 <input
-                  type="text"
-                  value={draft.representativeName}
-                  onChange={(e) =>
-                    updateField('representativeName', e.target.value)
-                  }
+                  type="email"
+                  value={draft.email}
+                  onChange={(e) => updateField('email', e.target.value)}
                 />
               </label>
             </div>
 
             <div className="form-grid-2">
               <label className="field">
-                <span>Ekip / Photographer mặc định</span>
-                <input
-                  type="text"
-                  value={draft.defaultPhotographer}
-                  onChange={(e) =>
-                    updateField('defaultPhotographer', e.target.value)
-                  }
-                />
-              </label>
-              <label className="field">
-                <span>Địa điểm chụp mặc định</span>
+                <span>Địa điểm mặc định khi thêm buổi</span>
                 <input
                   type="text"
                   value={draft.defaultLocation}
@@ -257,115 +227,109 @@ export function StudioSettingsView({
                   }
                 />
               </label>
+              <label className="field">
+                <span>Tiền tố mã phiếu nội bộ</span>
+                <input
+                  type="text"
+                  value={draft.codePrefix}
+                  onChange={(e) => updateField('codePrefix', e.target.value)}
+                  placeholder="KP"
+                />
+              </label>
             </div>
           </section>
 
           <section className="form-section">
             <div className="form-section-head">
-              <Landmark size={16} />
-              <h2>Ngân hàng &amp; Mã VietQR thanh toán</h2>
+              <Palette size={16} />
+              <h2>Màu nhấn &amp; Chân trang phiếu</h2>
+            </div>
+
+            <div className="swatch-row">
+              {ACCENT_SWATCHES.map((sw) => (
+                <button
+                  key={sw.hex}
+                  type="button"
+                  className={`swatch-btn ${draft.accentColor.toLowerCase() === sw.hex.toLowerCase() ? 'is-active' : ''}`}
+                  onClick={() => updateField('accentColor', sw.hex)}
+                  title={sw.label}
+                >
+                  <span
+                    className="swatch-dot"
+                    style={{ background: sw.hex }}
+                  />
+                  <span>{sw.label}</span>
+                </button>
+              ))}
+              <label className="color-picker-chip" title="Chọn màu tuỳ chỉnh">
+                <input
+                  type="color"
+                  value={draft.accentColor}
+                  onChange={(e) => updateField('accentColor', e.target.value)}
+                />
+                <span>{draft.accentColor.toUpperCase()}</span>
+              </label>
             </div>
 
             <div className="form-grid-2">
               <label className="field">
-                <span>Ngân hàng</span>
-                <select
-                  value={draft.bankBin}
-                  onChange={(e) => {
-                    const selected = VIETNAM_BANKS.find(
-                      (b) => b.bin === e.target.value
-                    )
-                    updateField('bankBin', e.target.value)
-                    if (selected) updateField('bankName', selected.name)
-                  }}
-                >
-                  {VIETNAM_BANKS.map((bank) => (
-                    <option key={bank.bin} value={bank.bin}>
-                      {bank.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="field">
-                <span>Số tài khoản</span>
+                <span>Chân trang trái</span>
                 <input
                   type="text"
-                  value={draft.bankAccountNumber}
+                  value={draft.footerLeftText}
                   onChange={(e) =>
-                    updateField('bankAccountNumber', e.target.value)
+                    updateField('footerLeftText', e.target.value)
+                  }
+                />
+              </label>
+              <label className="field">
+                <span>Chân trang phải</span>
+                <input
+                  type="text"
+                  value={draft.footerRightText}
+                  onChange={(e) =>
+                    updateField('footerRightText', e.target.value)
                   }
                 />
               </label>
             </div>
-
-            <label className="field">
-              <span>Tên chủ tài khoản (IN HOA KHÔNG DẤU)</span>
-              <input
-                type="text"
-                value={draft.bankAccountName}
-                onChange={(e) =>
-                  updateField('bankAccountName', e.target.value.toUpperCase())
-                }
-              />
-            </label>
-
-            <div className="checkbox-stack">
-              <label className="checkbox-row">
-                <input
-                  type="checkbox"
-                  checked={draft.showVietQR}
-                  onChange={(e) => updateField('showVietQR', e.target.checked)}
-                />
-                <span>
-                  Tự động tạo mã <strong>VietQR</strong> kèm số tiền &amp; mã phiếu trên Phiếu Xác Nhận
-                </span>
-              </label>
-              <label className="checkbox-row">
-                <input
-                  type="checkbox"
-                  checked={draft.showStamp}
-                  onChange={(e) => updateField('showStamp', e.target.checked)}
-                />
-                <span>
-                  Hiển thị <strong>dấu xác nhận trạng thái</strong> tại mục chữ ký Studio
-                </span>
-              </label>
-            </div>
           </section>
-        </div>
 
-        {/* Right column: Default Terms + Service Price Catalog */}
-        <div className="settings-col">
           <section className="form-section">
             <div className="form-section-head">
-              <Building2 size={16} />
-              <h2>Quy định mặc định &amp; Lời cảm ơn cuối phiếu</h2>
+              <FileText size={16} />
+              <h2>Điều khoản &amp; Nội dung xác nhận mặc định</h2>
             </div>
 
             <label className="field">
-              <span>Lưu ý &amp; Quy định dịch vụ mặc định (mỗi dòng 1 mục)</span>
+              <span>Điều khoản mặc định (mỗi dòng 1 mục)</span>
               <textarea
-                rows={6}
+                rows={4}
                 value={draft.defaultTerms}
                 onChange={(e) => updateField('defaultTerms', e.target.value)}
               />
             </label>
 
             <label className="field">
-              <span>Lời cảm ơn cuối phiếu</span>
-              <input
-                type="text"
-                value={draft.footerThankYou}
-                onChange={(e) => updateField('footerThankYou', e.target.value)}
+              <span>Đoạn xác nhận phía trên khung chữ ký khách hàng</span>
+              <textarea
+                rows={2}
+                value={draft.confirmationNote}
+                onChange={(e) =>
+                  updateField('confirmationNote', e.target.value)
+                }
               />
             </label>
           </section>
+        </div>
 
+        {/* Right column: Service Presets */}
+        <div className="settings-col">
           <section className="form-section">
             <div className="form-section-head form-section-head--between">
               <div className="form-section-head-title">
                 <Layers size={16} />
-                <h2>Bảng giá Gói dịch vụ mẫu ({draft.servicePresets.length})</h2>
+                <h2>Bảng giá dịch vụ mẫu ({draft.servicePresets.length})</h2>
               </div>
               <button
                 type="button"
@@ -373,7 +337,7 @@ export function StudioSettingsView({
                 onClick={addPreset}
               >
                 <Plus size={14} />
-                <span>Thêm gói</span>
+                <span>Thêm dịch vụ</span>
               </button>
             </div>
 
@@ -383,29 +347,21 @@ export function StudioSettingsView({
                   <div className="preset-editor-top">
                     <input
                       type="text"
-                      value={preset.name}
+                      value={preset.description}
                       onChange={(e) =>
-                        updatePreset(preset.id, { name: e.target.value })
+                        updatePreset(preset.id, { description: e.target.value })
                       }
-                      placeholder="Tên gói chụp"
+                      placeholder="Tên hạng mục (VD: Photo, Video)"
                     />
                     <button
                       type="button"
                       className="icon-btn icon-btn--danger"
                       onClick={() => removePreset(preset.id)}
-                      aria-label="Xoá gói dịch vụ"
+                      aria-label="Xoá dịch vụ"
                     >
                       <Trash2 size={15} />
                     </button>
                   </div>
-                  <textarea
-                    rows={2}
-                    value={preset.description}
-                    onChange={(e) =>
-                      updatePreset(preset.id, { description: e.target.value })
-                    }
-                    placeholder="Mô tả chi tiết quyền lợi gói"
-                  />
                   <div className="form-grid-3">
                     <label className="field field--compact">
                       <span>Nhóm</span>
@@ -418,12 +374,18 @@ export function StudioSettingsView({
                       />
                     </label>
                     <label className="field field--compact">
-                      <span>ĐVT</span>
+                      <span>SL mặc định</span>
                       <input
-                        type="text"
-                        value={preset.unit}
+                        type="number"
+                        min={1}
+                        value={preset.defaultQuantity}
                         onChange={(e) =>
-                          updatePreset(preset.id, { unit: e.target.value })
+                          updatePreset(preset.id, {
+                            defaultQuantity: Math.max(
+                              1,
+                              Number(e.target.value) || 1
+                            ),
+                          })
                         }
                       />
                     </label>
@@ -431,7 +393,7 @@ export function StudioSettingsView({
                       <span>Đơn giá ({formatVND(preset.unitPrice)})</span>
                       <input
                         type="number"
-                        step={50000}
+                        step={100000}
                         min={0}
                         value={preset.unitPrice}
                         onChange={(e) =>
@@ -442,6 +404,17 @@ export function StudioSettingsView({
                       />
                     </label>
                   </div>
+                  <label className="field field--compact">
+                    <span>Dòng tự chèn vào NỘI DUNG DỊCH VỤ (tuỳ chọn)</span>
+                    <input
+                      type="text"
+                      value={preset.detailLine || ''}
+                      onChange={(e) =>
+                        updatePreset(preset.id, { detailLine: e.target.value })
+                      }
+                      placeholder="VD: 1 Chụp truyền thống"
+                    />
+                  </label>
                 </div>
               ))}
             </div>
