@@ -539,7 +539,7 @@ export function StudioSettingsView({
             </div>
 
             <p className="section-helper-text">
-              <strong>Cách 1 (Mở Google Lịch / Tải .ics)</strong> luôn hoạt động ngay không cần cài đặt. Dán thêm <strong>Google OAuth Client ID</strong> bên dưới để bật <strong>Cách 2 (Đồng bộ 1-click &amp; tự gửi email mời ngay trong app)</strong>.
+              <strong>Cách 1 (Mở Google Lịch / Mở Gmail / Tải .ics)</strong> luôn hoạt động ngay không cần cài đặt. Dán thêm <strong>Google OAuth Client ID</strong> bên dưới để bật <strong>Cách 2 (Đồng bộ Google Lịch 1-click, đọc trạng thái xác nhận RSVP và gửi Gmail HTML kèm .ics trực tiếp)</strong>.
             </p>
 
             <label className="field">
@@ -657,7 +657,7 @@ export function StudioSettingsView({
                     Mở <strong>Google Cloud Console</strong> → Tạo project mới (VD: <code>KangPhotos</code>).
                   </li>
                   <li>
-                    Vào <strong>APIs &amp; Services → Library</strong> → tìm <strong>Google Calendar API</strong> và bấm <strong>Enable</strong>.
+                    Vào <strong>APIs &amp; Services → Library</strong> → tìm và bấm <strong>Enable</strong> cho cả <strong>Google Calendar API</strong> và <strong>Gmail API</strong>.
                   </li>
                   <li>
                     Vào <strong>OAuth consent screen</strong> → chọn <strong>External</strong> → thêm email của bạn vào mục <strong>Test users</strong>.

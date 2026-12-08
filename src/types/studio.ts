@@ -7,6 +7,18 @@ export type VoucherStatus =
 
 export type PaymentMethod = 'transfer' | 'cash' | 'card'
 
+export type AttendeeRsvpStatus =
+  | 'accepted'
+  | 'declined'
+  | 'tentative'
+  | 'needsAction'
+
+export interface AttendeeResponse {
+  email: string
+  displayName?: string
+  status: AttendeeRsvpStatus
+}
+
 export interface TeamMember {
   id: string
   name: string
@@ -32,9 +44,11 @@ export interface ShootSession {
   location: string // e.g. 'Hải An', 'An Đà'
   assignedMemberIds?: string[] // Internal crew assignment (not shown on customer voucher)
   extraAttendeeEmails?: string // Optional comma-separated ad-hoc emails
-  googleEventId?: string // Synced Google Calendar event ID (for updates)
+  googleEventId?: string // Synced Google Calendar event ID (for updates & RSVP polling)
   googleEventUrl?: string // Direct link to event on Google Calendar
   googleSyncedAt?: string // ISO timestamp of last sync
+  attendeeResponses?: AttendeeResponse[] // Live RSVP status from Google Calendar
+  lastGmailSentAt?: string // ISO timestamp of last direct Gmail dispatch
 }
 
 export interface VoucherItem {

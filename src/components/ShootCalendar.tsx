@@ -20,7 +20,11 @@ import {
   getTodayISO,
   STATUS_META,
 } from '../utils/format'
-import { getAssignedMembers } from '../utils/googleCalendar'
+import {
+  getAssignedMembers,
+  getAttendeeRsvpForEmail,
+  RSVP_META,
+} from '../utils/googleCalendar'
 
 interface ShootCalendarProps {
   vouchers: Voucher[]
@@ -372,11 +376,34 @@ export function ShootCalendar({
                         <span>{entry.session.location || '—'}</span>
                       </div>
                       {crew.length > 0 && (
-                        <div className="agenda-meta-row">
+                        <div className="agenda-crew-pills">
                           <Users size={12} />
-                          <span>
-                            {crew.map((m) => m.name).join(', ')}
-                          </span>
+                          <div className="agenda-crew-list">
+                            {crew.map((m) => {
+                              const rsvp = getAttendeeRsvpForEmail(
+                                entry.session,
+                                m.email
+                              )
+                              return (
+                                <span
+                                  key={m.id}
+                                  className={`agenda-crew-chip ${rsvp ? RSVP_META[rsvp].badgeClass : ''}`}
+                                  title={
+                                    rsvp
+                                      ? `${m.name}: ${RSVP_META[rsvp].label}`
+                                      : m.name
+                                  }
+                                >
+                                  <span>{m.name}</span>
+                                  {rsvp && (
+                                    <span className="agenda-crew-rsvp">
+                                      · {RSVP_META[rsvp].shortLabel}
+                                    </span>
+                                  )}
+                                </span>
+                              )
+                            })}
+                          </div>
                         </div>
                       )}
                       <div className="agenda-booking-footer">

@@ -3,23 +3,36 @@ import {
   CalendarCheck2,
   CalendarPlus,
   CheckCircle2,
+  Clock,
   Download,
   ExternalLink,
+  HelpCircle,
   Mail,
   RefreshCw,
+  Send,
   Settings,
   Users,
   X,
+  XCircle,
 } from 'lucide-react'
-import type { ShootSession, StudioSettings, Voucher } from '../types/studio'
+import type {
+  AttendeeRsvpStatus,
+  ShootSession,
+  StudioSettings,
+  Voucher,
+} from '../types/studio'
 import { formatFullDateVN, formatTimeRange } from '../utils/format'
 import {
+  buildGmailComposeUrl,
   buildGoogleCalendarTemplateUrl,
-  buildTeamMailtoUrl,
   downloadVoucherIcs,
   getAllVoucherAttendees,
+  getAttendeeRsvpForEmail,
   getSessionAttendees,
   hasActiveGoogleSession,
+  refreshVoucherRsvpStatuses,
+  RSVP_META,
+  sendGmailScheduleInvites,
   syncVoucherToGoogleCalendar,
 } from '../utils/googleCalendar'
 
@@ -32,6 +45,13 @@ interface CalendarSyncModalProps {
   onNotify: (text: string, type?: 'success' | 'info' | 'error') => void
 }
 
+function RsvpStatusIcon({ status }: { status: AttendeeRsvpStatus }) {
+  if (status === 'accepted') return <CheckCircle2 size={12} />
+  if (status === 'declined') return <XCircle size={12} />
+  if (status === 'tentative') return <HelpCircle size={12} />
+  return <Clock size={12} />
+}
+
 export function CalendarSyncModal({
   voucher,
   settings,
@@ -41,6 +61,8 @@ export function CalendarSyncModal({
   onNotify,
 }: CalendarSyncModalProps) {
   const [isSyncing, setIsSyncing] = useState(false)
+  const [isRefreshingRsvp, setIsRefreshingRsvp] = useState(false)
+  const [sendingGmailKey, setSendingGmailKey] = useState<string | null>(null)
   const [syncError, setSyncError] = useState<string | null>(null)
 
   const hasClientId = Boolean(settings.googleCalendar.clientId.trim())
@@ -48,6 +70,9 @@ export function CalendarSyncModal({
     settings.googleCalendar.clientId
   )
   const allAttendees = getAllVoucherAttendees(voucher, settings)
+  const hasAnySyncedSession = voucher.sessions.some((s) =>
+    Boolean(s.googleEventId)
+  )
 
   const toggleMemberForSession = (sessionId: string, memberId: string) => {
     const nextSessions = voucher.sessions.map((s) => {
@@ -110,7 +135,7 @@ export function CalendarSyncModal({
       const mailNote =
         result.notifiedEmailCount > 0 &&
         settings.googleCalendar.sendUpdates !== 'none'
-          ? ` và gửi email mời tới ${result.notifiedEmailCount} thành viên`
+          ? ` và gửi email mời xác nhận tới ${result.notifiedEmailCount} thành viên`
           : ''
       onNotify(
         `Đã đồng bộ Google Lịch (${parts.join(', ')} buổi)${mailNote}!`,
@@ -125,6 +150,66 @@ export function CalendarSyncModal({
       onNotify(msg, 'error')
     } finally {
       setIsSyncing(false)
+    }
+  }
+
+  const handleRefreshRsvp = async () => {
+    setIsRefreshingRsvp(true)
+    setSyncError(null)
+    try {
+      const result = await refreshVoucherRsvpStatuses(voucher, settings)
+      onUpdateSessions(result.updatedSessions)
+      onNotify(
+        `Đã cập nhật RSVP (${result.refreshedCount} buổi): ${result.acceptedCount} xác nhận · ${result.pendingCount} chờ · ${result.declinedCount} từ chối`,
+        'info'
+      )
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Không thể kiểm tra trạng thái xác nhận.'
+      setSyncError(msg)
+      onNotify(msg, 'error')
+    } finally {
+      setIsRefreshingRsvp(false)
+    }
+  }
+
+  const handleSendDirectGmail = async (options?: {
+    key: string
+    sessionIds?: string[]
+    recipientEmail?: string
+    recipientName?: string
+  }) => {
+    const key = options?.key || 'all'
+    setSendingGmailKey(key)
+    setSyncError(null)
+    try {
+      const res = await sendGmailScheduleInvites(voucher, settings, {
+        sessionIds: options?.sessionIds,
+        recipientEmail: options?.recipientEmail,
+        recipientName: options?.recipientName,
+      })
+      const targetSet = options?.sessionIds
+        ? new Set(options.sessionIds)
+        : null
+      const nextSessions = voucher.sessions.map((s) =>
+        !targetSet || targetSet.has(s.id)
+          ? { ...s, lastGmailSentAt: res.sentAt }
+          : s
+      )
+      onUpdateSessions(nextSessions)
+      onNotify(
+        `Đã gửi Gmail xác nhận (kèm file lịch .ics) tới ${res.sentEmails.join(', ')}!`,
+        'success'
+      )
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Không thể gửi email qua Gmail API.'
+      setSyncError(msg)
+      onNotify(msg, 'error')
+    } finally {
+      setSendingGmailKey(null)
     }
   }
 
@@ -146,7 +231,7 @@ export function CalendarSyncModal({
             </div>
             <div>
               <h2 id="gcal-modal-title" className="modal-title">
-                Gửi lịch làm việc qua Google Lịch &amp; Email Team
+                Gửi Gmail xác nhận &amp; Đồng bộ Google Lịch
               </h2>
               <p className="modal-subtitle">
                 Phiếu: <strong>{voucher.customerName || voucher.code}</strong> ·{' '}
@@ -224,11 +309,13 @@ export function CalendarSyncModal({
             )}
           </section>
 
-          {/* Way 2: 1-Click Google Calendar API Sync */}
+          {/* Way 2: 1-Click Google Calendar API + RSVP Tracking + Direct Gmail API */}
           <section className="gcal-api-banner">
             <div className="gcal-api-info">
               <div className="gcal-api-title">
-                <span>Cách 2 · Đồng bộ tự động 1-click (Google Calendar API)</span>
+                <span>
+                  Cách 2 · Tự động 1-click (Google Calendar API + Gmail API + Theo dõi xác nhận RSVP)
+                </span>
                 {hasClientId && (
                   <span
                     className={`gcal-status-pill ${isGoogleConnected ? 'is-connected' : ''}`}
@@ -239,29 +326,71 @@ export function CalendarSyncModal({
               </div>
               <p className="gcal-api-desc">
                 {hasClientId
-                  ? 'Tự động tạo hoặc cập nhật toàn bộ các buổi lên Google Lịch và gửi email lời mời trực tiếp tới các thành viên đã phân công.'
-                  : 'Dán Google OAuth Client ID (miễn phí) trong Cài đặt Studio để bật tính năng bấm 1 nút là tạo lịch & gửi email tự động không cần mở tab Google Calendar.'}
+                  ? 'Đồng bộ lịch kèm lời mời xác nhận (khi thành viên bấm “Có” trong Gmail, lịch tự ghi lên Google Lịch của họ), gửi Gmail HTML kèm file .ics trực tiếp và kiểm tra ai đã xác nhận / từ chối.'
+                  : 'Dán Google OAuth Client ID (miễn phí) trong Cài đặt Studio để bật đồng bộ Google Lịch 1-click, gửi Gmail trực tiếp kèm file .ics và đọc trạng thái xác nhận (Đã xác nhận / Chờ / Từ chối) của từng thành viên.'}
               </p>
             </div>
             <div className="gcal-api-actions">
               {hasClientId ? (
-                <button
-                  type="button"
-                  id="btn-gcal-api-sync-all"
-                  className="btn btn-accent"
-                  disabled={isSyncing || voucher.sessions.length === 0}
-                  onClick={() => handleApiSync()}
-                >
-                  <RefreshCw
-                    size={15}
-                    className={isSyncing ? 'spin-icon' : ''}
-                  />
-                  <span>
-                    {isSyncing
-                      ? 'Đang đồng bộ...'
-                      : 'Đồng bộ tất cả & Gửi mail'}
-                  </span>
-                </button>
+                <>
+                  <button
+                    type="button"
+                    id="btn-gcal-api-sync-all"
+                    className="btn btn-accent btn-sm"
+                    disabled={isSyncing || voucher.sessions.length === 0}
+                    onClick={() => handleApiSync()}
+                  >
+                    <RefreshCw
+                      size={14}
+                      className={isSyncing ? 'spin-icon' : ''}
+                    />
+                    <span>
+                      {isSyncing
+                        ? 'Đang đồng bộ...'
+                        : 'Đồng bộ Google Lịch & Mời'}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    id="btn-gmail-send-all"
+                    className="btn btn-primary btn-sm"
+                    disabled={
+                      sendingGmailKey !== null ||
+                      voucher.sessions.length === 0 ||
+                      allAttendees.length === 0
+                    }
+                    onClick={() => handleSendDirectGmail({ key: 'all' })}
+                  >
+                    <Send size={14} />
+                    <span>
+                      {sendingGmailKey === 'all'
+                        ? 'Đang gửi Gmail...'
+                        : 'Gửi Gmail (.ics)'}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    id="btn-refresh-rsvp"
+                    className="btn btn-outline btn-sm"
+                    disabled={isRefreshingRsvp || !hasAnySyncedSession}
+                    onClick={handleRefreshRsvp}
+                    title={
+                      hasAnySyncedSession
+                        ? 'Kiểm tra trạng thái Có / Không / Có thể của từng thành viên từ Google Calendar'
+                        : 'Đồng bộ lên Google Lịch trước để theo dõi trạng thái xác nhận'
+                    }
+                  >
+                    <CheckCircle2
+                      size={14}
+                      className={isRefreshingRsvp ? 'spin-icon' : ''}
+                    />
+                    <span>
+                      {isRefreshingRsvp
+                        ? 'Đang kiểm tra...'
+                        : 'Kiểm tra xác nhận'}
+                    </span>
+                  </button>
+                </>
               ) : (
                 <button
                   type="button"
@@ -280,13 +409,13 @@ export function CalendarSyncModal({
 
           {syncError && <div className="gcal-error-box">{syncError}</div>}
 
-          {/* Way 1: Per-session cards with instant Google Calendar links */}
+          {/* Way 1 & Per-session Breakdown + Individual Attendee RSVP / Direct Gmail */}
           <section className="gcal-section">
             <div className="gcal-section-top">
               <div className="gcal-section-label">
                 <CalendarPlus size={15} />
                 <span>
-                  Cách 1 · Gửi nhanh từng buổi lên Google Lịch (không cần cài đặt)
+                  Cách 1 · Gửi nhanh từng buổi &amp; Trạng thái xác nhận thành viên
                 </span>
               </div>
             </div>
@@ -326,7 +455,7 @@ export function CalendarSyncModal({
                                 className="gcal-synced-link"
                               >
                                 <CheckCircle2 size={13} />
-                                <span>Đã đồng bộ</span>
+                                <span>Đã ghi Google Lịch</span>
                               </a>
                             )}
                           </div>
@@ -361,7 +490,9 @@ export function CalendarSyncModal({
                               title="Đồng bộ riêng buổi này qua Google API"
                             >
                               <RefreshCw size={13} />
-                              <span>{session.googleEventId ? 'Cập nhật' : 'Sync'}</span>
+                              <span>
+                                {session.googleEventId ? 'Cập nhật' : 'Sync'}
+                              </span>
                             </button>
                           )}
                         </div>
@@ -389,6 +520,86 @@ export function CalendarSyncModal({
                                   </span>
                                 )}
                               </button>
+                            )
+                          })}
+                        </div>
+                      )}
+
+                      {/* Per-attendee RSVP status & Individual Gmail invite trigger */}
+                      {attendees.length > 0 && (
+                        <div className="rsvp-attendees-list">
+                          {attendees.map((att) => {
+                            const rsvp = getAttendeeRsvpForEmail(
+                              session,
+                              att.email
+                            )
+                            const meta = rsvp ? RSVP_META[rsvp] : null
+                            const gmailKey = `${session.id}:${att.email}`
+                            return (
+                              <div key={att.email} className="rsvp-attendee-row">
+                                <div className="rsvp-attendee-info">
+                                  <strong>{att.displayName}</strong>
+                                  <span className="rsvp-attendee-email">
+                                    {att.email}
+                                  </span>
+                                </div>
+                                <div className="rsvp-attendee-actions">
+                                  {meta ? (
+                                    <span
+                                      className={`rsvp-pill ${meta.badgeClass}`}
+                                    >
+                                      <RsvpStatusIcon
+                                        status={rsvp || 'needsAction'}
+                                      />
+                                      <span>{meta.shortLabel}</span>
+                                    </span>
+                                  ) : (
+                                    <span className="rsvp-pill rsvp-unsynced">
+                                      Chưa đồng bộ
+                                    </span>
+                                  )}
+
+                                  {hasClientId ? (
+                                    <button
+                                      type="button"
+                                      className="btn btn-ghost btn-xs"
+                                      disabled={sendingGmailKey !== null}
+                                      onClick={() =>
+                                        handleSendDirectGmail({
+                                          key: gmailKey,
+                                          sessionIds: [session.id],
+                                          recipientEmail: att.email,
+                                          recipientName: att.displayName,
+                                        })
+                                      }
+                                      title={`Gửi Gmail xác nhận kèm .ics riêng cho ${att.displayName}`}
+                                    >
+                                      <Send size={11} />
+                                      <span>
+                                        {sendingGmailKey === gmailKey
+                                          ? 'Đang gửi...'
+                                          : 'Gửi Gmail'}
+                                      </span>
+                                    </button>
+                                  ) : (
+                                    <a
+                                      href={buildGmailComposeUrl(
+                                        voucher,
+                                        settings,
+                                        att.email,
+                                        att.displayName
+                                      )}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="btn btn-ghost btn-xs"
+                                      title={`Mở Gmail soạn sẵn gửi riêng cho ${att.displayName}`}
+                                    >
+                                      <Mail size={11} />
+                                      <span>Mở Gmail</span>
+                                    </a>
+                                  )}
+                                </div>
+                              </div>
                             )
                           })}
                         </div>
@@ -430,14 +641,21 @@ export function CalendarSyncModal({
               <span>Tải file lịch .ics (tất cả buổi)</span>
             </button>
             <a
-              href={buildTeamMailtoUrl(voucher, settings)}
+              id="btn-open-gmail-web"
+              href={buildGmailComposeUrl(voucher, settings)}
+              target="_blank"
+              rel="noopener noreferrer"
               className="btn btn-ghost btn-sm"
             >
               <Mail size={14} />
-              <span>Soạn Email cho Team</span>
+              <span>Mở Gmail soạn sẵn cho Team</span>
             </a>
           </div>
-          <button type="button" className="btn btn-primary btn-sm" onClick={onClose}>
+          <button
+            type="button"
+            className="btn btn-primary btn-sm"
+            onClick={onClose}
+          >
             Đóng
           </button>
         </footer>

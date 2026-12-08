@@ -1,4 +1,6 @@
 import type {
+  AttendeeResponse,
+  AttendeeRsvpStatus,
   ShootSession,
   StudioSettings,
   TeamMember,
@@ -9,8 +11,35 @@ import { formatDateVN, formatFullDateVN, formatTimeRange } from './format'
 
 const TIMEZONE = 'Asia/Ho_Chi_Minh'
 const TZ_OFFSET = '+07:00'
-const CALENDAR_SCOPE = 'https://www.googleapis.com/auth/calendar.events'
+export const CALENDAR_SCOPE = 'https://www.googleapis.com/auth/calendar.events'
+export const GMAIL_SEND_SCOPE = 'https://www.googleapis.com/auth/gmail.send'
 const GIS_SCRIPT_SRC = 'https://accounts.google.com/gsi/client'
+
+export const RSVP_META: Record<
+  AttendeeRsvpStatus,
+  { label: string; shortLabel: string; badgeClass: string }
+> = {
+  accepted: {
+    label: 'Đã xác nhận',
+    shortLabel: 'Đã xác nhận',
+    badgeClass: 'rsvp-accepted',
+  },
+  tentative: {
+    label: 'Có thể tham gia',
+    shortLabel: 'Có thể',
+    badgeClass: 'rsvp-tentative',
+  },
+  declined: {
+    label: 'Bận / Từ chối',
+    shortLabel: 'Từ chối',
+    badgeClass: 'rsvp-declined',
+  },
+  needsAction: {
+    label: 'Chờ phản hồi',
+    shortLabel: 'Chờ phản hồi',
+    badgeClass: 'rsvp-pending',
+  },
+}
 
 export interface ResolvedAttendee {
   email: string
@@ -21,6 +50,7 @@ export interface ResolvedAttendee {
 interface GoogleTokenResponse {
   access_token?: string
   expires_in?: number
+  scope?: string
   error?: string
   error_description?: string
 }
@@ -33,6 +63,7 @@ interface GoogleAccountsOAuth2 {
   initTokenClient: (config: {
     client_id: string
     scope: string
+    include_granted_scopes?: boolean
     callback: (response: GoogleTokenResponse) => void
     error_callback?: (err: { type?: string; message?: string }) => void
   }) => GoogleTokenClient
@@ -49,8 +80,12 @@ declare global {
   }
 }
 
-let cachedToken: { clientId: string; token: string; expiresAt: number } | null =
-  null
+let cachedToken: {
+  clientId: string
+  token: string
+  expiresAt: number
+  scopes: Set<string>
+} | null = null
 let gisScriptPromise: Promise<void> | null = null
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
@@ -132,6 +167,18 @@ export function getAllVoucherAttendees(
     }
   }
   return list
+}
+
+export function getAttendeeRsvpForEmail(
+  session: ShootSession,
+  email?: string
+): AttendeeRsvpStatus | null {
+  if (!email || !session.attendeeResponses?.length) return null
+  const needle = email.trim().toLowerCase()
+  const match = session.attendeeResponses.find(
+    (r) => r.email.trim().toLowerCase() === needle
+  )
+  return match ? match.status : null
 }
 
 function normalizeTime(timeStr: string, fallback: string): string {
@@ -237,13 +284,14 @@ export function buildEventDescription(
   }
 
   lines.push('')
-  lines.push(`Mã phiếu: ${voucher.code} · Ngày lập: ${formatDateVN(voucher.issueDate)}`)
+  lines.push(
+    `Mã phiếu: ${voucher.code} · Ngày lập: ${formatDateVN(voucher.issueDate)}`
+  )
   return lines.join('\n')
 }
 
 /**
  * Way 1A: Zero-setup Google Calendar "Create Event" URL pre-filled with attendees (&add=email).
- * When the Studio owner clicks Save -> Send in Google Calendar, Google emails all team members.
  */
 export function buildGoogleCalendarTemplateUrl(
   voucher: Voucher,
@@ -285,12 +333,14 @@ function escapeIcsText(text: string): string {
 }
 
 /**
- * Way 1B: Export all sessions of a voucher into a standard .ics iCalendar file with ATTENDEE entries.
+ * Way 1B: Export sessions of a voucher into a standard .ics iCalendar file with ATTENDEE entries.
  */
 export function generateVoucherIcsContent(
   voucher: Voucher,
-  settings: StudioSettings
+  settings: StudioSettings,
+  sessionsFilter?: ShootSession[]
 ): string {
+  const targetSessions = sessionsFilter ?? voucher.sessions
   const nowUtc = new Date()
     .toISOString()
     .replace(/[-:]/g, '')
@@ -316,7 +366,7 @@ export function generateVoucherIcsContent(
     'END:VTIMEZONE',
   ]
 
-  voucher.sessions.forEach((session, idx) => {
+  targetSessions.forEach((session, idx) => {
     const { date, startHHMM, endHHMM } = getSessionStartEnd(session)
     const attendees = getSessionAttendees(voucher, session, settings)
     const uid = `${voucher.id}-${session.id}@${domain}`
@@ -326,7 +376,9 @@ export function generateVoucherIcsContent(
     lines.push(`DTSTAMP:${nowUtc}`)
     lines.push(`DTSTART;TZID=${TIMEZONE}:${toCompactDateTime(date, startHHMM)}`)
     lines.push(`DTEND;TZID=${TIMEZONE}:${toCompactDateTime(date, endHHMM)}`)
-    lines.push(`SUMMARY:${escapeIcsText(buildEventTitle(voucher, session, settings))}`)
+    lines.push(
+      `SUMMARY:${escapeIcsText(buildEventTitle(voucher, session, settings))}`
+    )
     if (session.location.trim()) {
       lines.push(`LOCATION:${escapeIcsText(session.location.trim())}`)
     }
@@ -380,39 +432,35 @@ export function downloadVoucherIcs(
   return fileName
 }
 
-/**
- * Bonus helper: Open default email client with pre-written full schedule for all team members.
- */
-export function buildTeamMailtoUrl(
+function buildSchedulePlainBody(
   voucher: Voucher,
-  settings: StudioSettings
+  settings: StudioSettings,
+  sessions: ShootSession[],
+  recipientName?: string
 ): string {
-  const attendees = getAllVoucherAttendees(voucher, settings)
-  const to = attendees.map((a) => a.email).join(',')
   const studio = settings.studioName.trim() || 'KangPhotos'
   const customer = voucher.customerName.trim() || voucher.code
-  const firstDate = voucher.sessions[0]?.date
-    ? formatDateVN(voucher.sessions[0].date)
-    : formatDateVN(voucher.issueDate)
-
-  const subject = `[${studio}] Lịch làm việc — ${customer} (${firstDate})`
 
   const bodyLines: string[] = [
-    `Chào team ${studio},`,
+    recipientName ? `Chào ${recipientName},` : `Chào team ${studio},`,
     '',
-    `Gửi mọi người lịch làm việc của khách hàng ${customer} (${voucher.customerPhone || 'chưa có SĐT'}):`,
+    `Gửi bạn lịch làm việc của khách hàng ${customer}${voucher.customerPhone.trim() ? ` (SĐT: ${voucher.customerPhone.trim()})` : ''}. Vui lòng bấm "Có" (Yes) trên lời mời lịch hoặc phản hồi email này để xác nhận tham gia:`,
     '',
   ]
 
-  voucher.sessions.forEach((s, idx) => {
+  sessions.forEach((s, idx) => {
     const members = getAssignedMembers(s, settings.teamMembers)
     const crewText =
       members.length > 0
         ? ` | Ekip: ${members.map((m) => `${m.name}${m.role ? ` (${m.role})` : ''}`).join(', ')}`
         : ''
+    const calLink =
+      s.googleEventUrl ||
+      buildGoogleCalendarTemplateUrl(voucher, s, idx, settings)
     bodyLines.push(
       `• Buổi ${idx + 1}: ${s.title || `Buổi ${idx + 1}`} — ${formatFullDateVN(s.date)} | ${formatTimeRange(s.startTime, s.endTime)} | Địa điểm: ${s.location || '—'}${crewText}`
     )
+    bodyLines.push(`  Link Google Lịch: ${calLink}`)
   })
 
   if (voucher.serviceDetails.trim()) {
@@ -425,15 +473,52 @@ export function buildTeamMailtoUrl(
   }
 
   bodyLines.push('', `Trân trọng,`, studio)
+  return bodyLines.join('\n')
+}
 
-  const params = new URLSearchParams()
-  params.set('subject', subject)
-  params.set('body', bodyLines.join('\n'))
-  return `mailto:${encodeURIComponent(to)}?${params.toString()}`
+function buildEmailSubject(
+  voucher: Voucher,
+  settings: StudioSettings,
+  sessions: ShootSession[]
+): string {
+  const studio = settings.studioName.trim() || 'KangPhotos'
+  const customer = voucher.customerName.trim() || voucher.code
+  const firstDate = sessions[0]?.date
+    ? formatDateVN(sessions[0].date)
+    : formatDateVN(voucher.issueDate)
+  return `[${studio}] Xác nhận lịch làm việc — ${customer} (${firstDate})`
 }
 
 /**
- * Way 2: Direct 1-click Google Calendar API via Google Identity Services (OAuth 2.0 client-side).
+ * Opens Gmail Web compose pre-filled with recipients, subject, and Google Calendar links (zero setup!).
+ */
+export function buildGmailComposeUrl(
+  voucher: Voucher,
+  settings: StudioSettings,
+  targetEmail?: string,
+  targetName?: string
+): string {
+  const attendees = getAllVoucherAttendees(voucher, settings)
+  const to = targetEmail || attendees.map((a) => a.email).join(',')
+  const subject = buildEmailSubject(voucher, settings, voucher.sessions)
+  const body = buildSchedulePlainBody(
+    voucher,
+    settings,
+    voucher.sessions,
+    targetName
+  )
+
+  const params = new URLSearchParams()
+  params.set('view', 'cm')
+  params.set('fs', '1')
+  if (to) params.set('to', to)
+  params.set('su', subject)
+  params.set('body', body)
+  return `https://mail.google.com/mail/?${params.toString()}`
+}
+
+/**
+ * Google Identity Services (OAuth 2.0 client-side) token management supporting incremental scopes.
  */
 function loadGisScript(): Promise<void> {
   if (typeof window === 'undefined') {
@@ -477,13 +562,19 @@ function loadGisScript(): Promise<void> {
   return gisScriptPromise
 }
 
-export function hasActiveGoogleSession(clientId: string): boolean {
+export function hasActiveGoogleSession(
+  clientId: string,
+  requiredScopes: string[] = [CALENDAR_SCOPE]
+): boolean {
   const cleanId = clientId.trim()
   if (!cleanId || !cachedToken) return false
-  return (
-    cachedToken.clientId === cleanId &&
-    cachedToken.expiresAt > Date.now() + 60_000
-  )
+  if (
+    cachedToken.clientId !== cleanId ||
+    cachedToken.expiresAt <= Date.now() + 60_000
+  ) {
+    return false
+  }
+  return requiredScopes.every((s) => cachedToken?.scopes.has(s))
 }
 
 export function signOutGoogleCalendar(): void {
@@ -497,8 +588,9 @@ export function signOutGoogleCalendar(): void {
   cachedToken = null
 }
 
-export async function requestGoogleCalendarToken(
+export async function requestGoogleAccessToken(
   clientId: string,
+  requiredScopes: string[] = [CALENDAR_SCOPE],
   forceConsent = false
 ): Promise<string> {
   const cleanId = clientId.trim()
@@ -508,7 +600,11 @@ export async function requestGoogleCalendarToken(
     )
   }
 
-  if (!forceConsent && hasActiveGoogleSession(cleanId) && cachedToken) {
+  if (
+    !forceConsent &&
+    hasActiveGoogleSession(cleanId, requiredScopes) &&
+    cachedToken
+  ) {
     return cachedToken.token
   }
 
@@ -519,10 +615,17 @@ export async function requestGoogleCalendarToken(
     throw new Error('Không khởi tạo được Google OAuth2 trên trình duyệt.')
   }
 
+  const mergedScopes = new Set<string>(requiredScopes)
+  if (cachedToken && cachedToken.clientId === cleanId) {
+    for (const s of cachedToken.scopes) mergedScopes.add(s)
+  }
+  const scopeString = Array.from(mergedScopes).join(' ')
+
   return new Promise<string>((resolve, reject) => {
     const tokenClient = oauth2.initTokenClient({
       client_id: cleanId,
-      scope: CALENDAR_SCOPE,
+      scope: scopeString,
+      include_granted_scopes: true,
       callback: (resp) => {
         if (resp.error || !resp.access_token) {
           reject(
@@ -535,10 +638,14 @@ export async function requestGoogleCalendarToken(
           return
         }
         const expiresInSec = Number(resp.expires_in) || 3500
+        const granted = new Set<string>(
+          (resp.scope || scopeString).split(/\s+/).filter(Boolean)
+        )
         cachedToken = {
           clientId: cleanId,
           token: resp.access_token,
           expiresAt: Date.now() + expiresInSec * 1000,
+          scopes: granted,
         }
         resolve(resp.access_token)
       },
@@ -558,6 +665,46 @@ export async function requestGoogleCalendarToken(
   })
 }
 
+export async function requestGoogleCalendarToken(
+  clientId: string,
+  forceConsent = false
+): Promise<string> {
+  return requestGoogleAccessToken(
+    clientId,
+    [CALENDAR_SCOPE, GMAIL_SEND_SCOPE],
+    forceConsent
+  )
+}
+
+function parseGoogleAttendees(
+  rawAttendees?: Array<{
+    email?: string
+    displayName?: string
+    responseStatus?: string
+    self?: boolean
+  }>
+): AttendeeResponse[] {
+  if (!Array.isArray(rawAttendees)) return []
+  const validStatuses = new Set<AttendeeRsvpStatus>([
+    'accepted',
+    'declined',
+    'tentative',
+    'needsAction',
+  ])
+  return rawAttendees
+    .filter((a) => Boolean(a.email))
+    .map((a) => {
+      const rawStatus = a.responseStatus as AttendeeRsvpStatus | undefined
+      const status: AttendeeRsvpStatus =
+        rawStatus && validStatuses.has(rawStatus) ? rawStatus : 'needsAction'
+      return {
+        email: a.email || '',
+        displayName: a.displayName,
+        status,
+      }
+    })
+}
+
 export interface GoogleSyncResult {
   updatedSessions: ShootSession[]
   createdCount: number
@@ -565,6 +712,10 @@ export interface GoogleSyncResult {
   notifiedEmailCount: number
 }
 
+/**
+ * Way 2A: Sync voucher sessions to Google Calendar with sendUpdates=all.
+ * Google sends native Yes/Maybe/No invites to each attendee's Gmail and records accepted events onto their Google Calendar.
+ */
 export async function syncVoucherToGoogleCalendar(
   voucher: Voucher,
   settings: StudioSettings,
@@ -572,7 +723,7 @@ export async function syncVoucherToGoogleCalendar(
 ): Promise<GoogleSyncResult> {
   const { clientId, calendarId, sendUpdates, reminderMinutes } =
     settings.googleCalendar
-  const token = await requestGoogleCalendarToken(clientId)
+  const token = await requestGoogleAccessToken(clientId, [CALENDAR_SCOPE])
   const targetCalendar = encodeURIComponent((calendarId || 'primary').trim())
   const updateMode = encodeURIComponent(sendUpdates || 'all')
 
@@ -669,6 +820,11 @@ export async function syncVoucherToGoogleCalendar(
     const savedEvent = (await response.json()) as {
       id?: string
       htmlLink?: string
+      attendees?: Array<{
+        email?: string
+        displayName?: string
+        responseStatus?: string
+      }>
     }
 
     if (wasUpdate) updatedCount += 1
@@ -679,6 +835,7 @@ export async function syncVoucherToGoogleCalendar(
       googleEventId: savedEvent.id || session.googleEventId,
       googleEventUrl: savedEvent.htmlLink || session.googleEventUrl,
       googleSyncedAt: new Date().toISOString(),
+      attendeeResponses: parseGoogleAttendees(savedEvent.attendees),
     })
   }
 
@@ -687,5 +844,396 @@ export async function syncVoucherToGoogleCalendar(
     createdCount,
     updatedCount,
     notifiedEmailCount: notifiedSet.size,
+  }
+}
+
+export interface RsvpRefreshResult {
+  updatedSessions: ShootSession[]
+  refreshedCount: number
+  acceptedCount: number
+  declinedCount: number
+  tentativeCount: number
+  pendingCount: number
+}
+
+/**
+ * Way 2B: Read back each team member's Yes / Maybe / No confirmation status from Google Calendar.
+ */
+export async function refreshVoucherRsvpStatuses(
+  voucher: Voucher,
+  settings: StudioSettings
+): Promise<RsvpRefreshResult> {
+  const { clientId, calendarId } = settings.googleCalendar
+  const syncedSessions = voucher.sessions.filter((s) => Boolean(s.googleEventId))
+  if (syncedSessions.length === 0) {
+    throw new Error(
+      'Chưa có buổi nào được đồng bộ lên Google Calendar. Hãy đồng bộ lịch trước khi kiểm tra xác nhận.'
+    )
+  }
+
+  const token = await requestGoogleAccessToken(clientId, [CALENDAR_SCOPE])
+  const targetCalendar = encodeURIComponent((calendarId || 'primary').trim())
+
+  let refreshedCount = 0
+  let acceptedCount = 0
+  let declinedCount = 0
+  let tentativeCount = 0
+  let pendingCount = 0
+
+  const updatedSessions: ShootSession[] = []
+
+  for (const session of voucher.sessions) {
+    if (!session.googleEventId) {
+      updatedSessions.push(session)
+      continue
+    }
+
+    const getUrl = `https://www.googleapis.com/calendar/v3/calendars/${targetCalendar}/events/${encodeURIComponent(session.googleEventId)}`
+    const res = await fetch(getUrl, {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+
+    if (res.status === 404 || res.status === 410) {
+      updatedSessions.push({
+        ...session,
+        googleEventId: undefined,
+        googleEventUrl: undefined,
+        attendeeResponses: [],
+      })
+      continue
+    }
+
+    if (!res.ok) {
+      if (res.status === 401) cachedToken = null
+      const errJson = await res.json().catch(() => ({}))
+      const msg =
+        (errJson as { error?: { message?: string } }).error?.message ||
+        `HTTP ${res.status}`
+      throw new Error(`Không thể đọc trạng thái xác nhận: ${msg}`)
+    }
+
+    const eventData = (await res.json()) as {
+      htmlLink?: string
+      attendees?: Array<{
+        email?: string
+        displayName?: string
+        responseStatus?: string
+      }>
+    }
+
+    const responses = parseGoogleAttendees(eventData.attendees)
+    refreshedCount += 1
+
+    for (const r of responses) {
+      if (r.status === 'accepted') acceptedCount += 1
+      else if (r.status === 'declined') declinedCount += 1
+      else if (r.status === 'tentative') tentativeCount += 1
+      else pendingCount += 1
+    }
+
+    updatedSessions.push({
+      ...session,
+      googleEventUrl: eventData.htmlLink || session.googleEventUrl,
+      googleSyncedAt: new Date().toISOString(),
+      attendeeResponses: responses,
+    })
+  }
+
+  return {
+    updatedSessions,
+    refreshedCount,
+    acceptedCount,
+    declinedCount,
+    tentativeCount,
+    pendingCount,
+  }
+}
+
+// --- UTF-8 safe Base64 / Base64URL helpers for Gmail MIME ---
+function utf8ToBase64(input: string): string {
+  const bytes = new TextEncoder().encode(input)
+  let binary = ''
+  const chunkSize = 0x8000
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize))
+  }
+  return btoa(binary)
+}
+
+function utf8ToBase64Url(input: string): string {
+  return utf8ToBase64(input)
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/g, '')
+}
+
+function encodeMimeHeader(value: string): string {
+  return `=?UTF-8?B?${utf8ToBase64(value)}?=`
+}
+
+function escapeHtml(str: string): string {
+  return str
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+}
+
+function buildStyledScheduleHtml(
+  voucher: Voucher,
+  settings: StudioSettings,
+  sessions: ShootSession[],
+  recipientName?: string
+): string {
+  const studio = escapeHtml(settings.studioName.trim() || 'KangPhotos')
+  const accent = settings.accentColor || '#9B2D9E'
+  const customer = escapeHtml(voucher.customerName.trim() || voucher.code)
+  const phone = escapeHtml(voucher.customerPhone.trim() || '—')
+
+  const sessionRowsHtml = sessions
+    .map((s, idx) => {
+      const calUrl =
+        s.googleEventUrl ||
+        buildGoogleCalendarTemplateUrl(voucher, s, idx, settings)
+      const crew = getAssignedMembers(s, settings.teamMembers)
+      const crewHtml =
+        crew.length > 0
+          ? `<div style="margin-top:4px;font-size:12px;color:#52525b;">Ekip: ${crew
+              .map(
+                (m) =>
+                  `${escapeHtml(m.name)}${m.role ? ` (${escapeHtml(m.role)})` : ''}`
+              )
+              .join(', ')}</div>`
+          : ''
+
+      return `
+        <tr>
+          <td style="padding:12px 14px;border-bottom:1px solid #f1f5f9;">
+            <div style="font-weight:700;color:#111827;font-size:14px;">Buổi ${idx + 1}: ${escapeHtml(s.title || `Buổi ${idx + 1}`)}</div>
+            <div style="margin-top:3px;font-size:13px;color:#3f3f46;">
+              ${escapeHtml(formatFullDateVN(s.date))} &middot; <strong>${escapeHtml(formatTimeRange(s.startTime, s.endTime))}</strong>
+            </div>
+            <div style="margin-top:2px;font-size:13px;color:#52525b;">Địa điểm: ${escapeHtml(s.location || '—')}</div>
+            ${crewHtml}
+            <div style="margin-top:9px;">
+              <a href="${escapeHtml(calUrl)}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:7px 14px;background:${accent};color:#ffffff;text-decoration:none;border-radius:6px;font-size:12.5px;font-weight:600;">Xác nhận &amp; Mở trên Google Lịch</a>
+            </div>
+          </td>
+        </tr>
+      `
+    })
+    .join('')
+
+  const detailsHtml = voucher.serviceDetails.trim()
+    ? `<div style="margin-top:16px;padding:12px 14px;background:#fafafa;border:1px solid #e4e4e7;border-radius:8px;">
+        <div style="font-size:11px;font-weight:700;letter-spacing:0.1em;color:#71717a;text-transform:uppercase;margin-bottom:6px;">NỘI DUNG DỊCH VỤ</div>
+        <div style="font-size:13px;color:#27272a;line-height:1.6;white-space:pre-line;">${escapeHtml(voucher.serviceDetails.trim())}</div>
+      </div>`
+    : ''
+
+  const noteHtml = voucher.internalNote.trim()
+    ? `<div style="margin-top:12px;padding:12px 14px;background:#fdf6fe;border:1px solid #e5b7e7;border-radius:8px;">
+        <div style="font-size:11px;font-weight:700;letter-spacing:0.1em;color:${accent};text-transform:uppercase;margin-bottom:4px;">GHI CHÚ EKIP</div>
+        <div style="font-size:13px;color:#27272a;line-height:1.55;white-space:pre-line;">${escapeHtml(voucher.internalNote.trim())}</div>
+      </div>`
+    : ''
+
+  return `<!doctype html>
+<html lang="vi">
+<body style="margin:0;padding:24px;background:#f4f4f6;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#111827;">
+  <div style="max-width:600px;margin:0 auto;background:#ffffff;border:1px solid #e4e4e7;border-radius:12px;overflow:hidden;">
+    <div style="padding:20px 24px;border-bottom:2px solid #18181b;">
+      <div style="font-size:11px;font-weight:700;letter-spacing:0.14em;color:${accent};text-transform:uppercase;">LỊCH LÀM VIỆC &amp; XÁC NHẬN EKIP</div>
+      <div style="margin-top:4px;font-size:20px;font-weight:700;color:#111827;">${studio}</div>
+    </div>
+    <div style="padding:20px 24px;">
+      <p style="margin:0 0 12px;font-size:14px;line-height:1.55;color:#27272a;">
+        Chào <strong>${escapeHtml(recipientName || `team ${settings.studioName || 'KangPhotos'}`)}</strong>,
+      </p>
+      <p style="margin:0 0 16px;font-size:13.5px;line-height:1.55;color:#52525b;">
+        Bạn được phân công lịch chụp cho khách hàng <strong>${customer}</strong> (SĐT: <strong>${phone}</strong>).
+        Vui lòng bấm <strong>Có (Yes)</strong> ở đầu thư hoặc nút bên dưới để xác nhận và tự động ghi lịch lên Google Lịch của bạn.
+      </p>
+      <table style="width:100%;border-collapse:collapse;border:1px solid #e4e4e7;border-radius:8px;overflow:hidden;">
+        ${sessionRowsHtml}
+      </table>
+      ${detailsHtml}
+      ${noteHtml}
+      <p style="margin:18px 0 0;font-size:12px;color:#71717a;">
+        Tệp lịch <code>.ics</code> đã được đính kèm sẵn trong email này. Mã phiếu: ${escapeHtml(voucher.code)}.
+      </p>
+    </div>
+  </div>
+</body>
+</html>`
+}
+
+function buildMimeEmailWithIcs(params: {
+  toEmails: string[]
+  subject: string
+  plainBody: string
+  htmlBody: string
+  icsContent: string
+  icsFilename: string
+}): string {
+  const mixedBoundary = `kp_mixed_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
+  const altBoundary = `kp_alt_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
+
+  const headers = [
+    `To: ${params.toEmails.join(', ')}`,
+    `Subject: ${encodeMimeHeader(params.subject)}`,
+    'MIME-Version: 1.0',
+    `Content-Type: multipart/mixed; boundary="${mixedBoundary}"`,
+  ]
+
+  const parts = [
+    `--${mixedBoundary}`,
+    `Content-Type: multipart/alternative; boundary="${altBoundary}"`,
+    '',
+    `--${altBoundary}`,
+    'Content-Type: text/plain; charset="UTF-8"',
+    'Content-Transfer-Encoding: base64',
+    '',
+    utf8ToBase64(params.plainBody),
+    '',
+    `--${altBoundary}`,
+    'Content-Type: text/html; charset="UTF-8"',
+    'Content-Transfer-Encoding: base64',
+    '',
+    utf8ToBase64(params.htmlBody),
+    '',
+    `--${altBoundary}`,
+    'Content-Type: text/calendar; charset="UTF-8"; method=REQUEST',
+    'Content-Transfer-Encoding: base64',
+    '',
+    utf8ToBase64(params.icsContent),
+    '',
+    `--${altBoundary}--`,
+    '',
+    `--${mixedBoundary}`,
+    `Content-Type: application/ics; name="${params.icsFilename}"`,
+    `Content-Disposition: attachment; filename="${params.icsFilename}"`,
+    'Content-Transfer-Encoding: base64',
+    '',
+    utf8ToBase64(params.icsContent),
+    '',
+    `--${mixedBoundary}--`,
+  ]
+
+  return `${headers.join('\r\n')}\r\n\r\n${parts.join('\r\n')}`
+}
+
+export interface GmailSendResult {
+  sentEmails: string[]
+  sentAt: string
+}
+
+/**
+ * Way 2C: Send a styled HTML Gmail confirmation invite with embedded RFC 5545 .ics (METHOD:REQUEST)
+ * directly from the Studio's Gmail account via Gmail API.
+ */
+export async function sendGmailScheduleInvites(
+  voucher: Voucher,
+  settings: StudioSettings,
+  options?: {
+    sessionIds?: string[]
+    recipientEmail?: string
+    recipientName?: string
+  }
+): Promise<GmailSendResult> {
+  const { clientId } = settings.googleCalendar
+  const targetSessions = options?.sessionIds?.length
+    ? voucher.sessions.filter((s) => options.sessionIds?.includes(s.id))
+    : voucher.sessions
+
+  if (targetSessions.length === 0) {
+    throw new Error('Phiếu chưa có buổi chụp nào để gửi Gmail.')
+  }
+
+  let recipients: string[]
+  if (options?.recipientEmail) {
+    if (!isValidEmail(options.recipientEmail)) {
+      throw new Error('Địa chỉ email thành viên không hợp lệ.')
+    }
+    recipients = [options.recipientEmail.trim()]
+  } else {
+    const seen = new Set<string>()
+    recipients = []
+    for (const s of targetSessions) {
+      for (const att of getSessionAttendees(voucher, s, settings)) {
+        const key = att.email.toLowerCase()
+        if (!seen.has(key)) {
+          seen.add(key)
+          recipients.push(att.email)
+        }
+      }
+    }
+  }
+
+  if (recipients.length === 0) {
+    throw new Error(
+      'Chưa có email thành viên nào được chọn. Hãy chọn thành viên có email hoặc nhập email cộng tác viên trước khi gửi.'
+    )
+  }
+
+  const token = await requestGoogleAccessToken(clientId, [GMAIL_SEND_SCOPE])
+  const subject = buildEmailSubject(voucher, settings, targetSessions)
+  const plainBody = buildSchedulePlainBody(
+    voucher,
+    settings,
+    targetSessions,
+    options?.recipientName
+  )
+  const htmlBody = buildStyledScheduleHtml(
+    voucher,
+    settings,
+    targetSessions,
+    options?.recipientName
+  )
+  const icsContent = generateVoucherIcsContent(
+    voucher,
+    settings,
+    targetSessions
+  )
+  const firstDate = targetSessions[0]?.date || voucher.issueDate
+  const icsFilename = `lich_${buildExportBaseName(settings.brandSlug, voucher.customerName, firstDate)}.ics`
+
+  const rawMime = buildMimeEmailWithIcs({
+    toEmails: recipients,
+    subject,
+    plainBody,
+    htmlBody,
+    icsContent,
+    icsFilename,
+  })
+
+  const res = await fetch(
+    'https://gmail.googleapis.com/gmail/v1/users/me/messages/send',
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        raw: utf8ToBase64Url(rawMime),
+      }),
+    }
+  )
+
+  if (!res.ok) {
+    if (res.status === 401) cachedToken = null
+    const errJson = await res.json().catch(() => ({}))
+    const msg =
+      (errJson as { error?: { message?: string } }).error?.message ||
+      `HTTP ${res.status}`
+    throw new Error(
+      `Không thể gửi Gmail (${msg}). Hãy đảm bảo đã bật Gmail API trong Google Cloud Console.`
+    )
+  }
+
+  return {
+    sentEmails: recipients,
+    sentAt: new Date().toISOString(),
   }
 }
