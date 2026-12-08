@@ -1,13 +1,16 @@
 import { useMemo, useState } from 'react'
 import {
+  CalendarCheck2,
   CalendarPlus,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Clock,
   MapPin,
   Phone,
+  Users,
 } from 'lucide-react'
-import type { ShootSession, Voucher } from '../types/studio'
+import type { ShootSession, StudioSettings, Voucher } from '../types/studio'
 import {
   calculateTotals,
   formatDateVN,
@@ -17,11 +20,14 @@ import {
   getTodayISO,
   STATUS_META,
 } from '../utils/format'
+import { getAssignedMembers } from '../utils/googleCalendar'
 
 interface ShootCalendarProps {
   vouchers: Voucher[]
+  settings: StudioSettings
   onEditVoucher: (voucher: Voucher) => void
   onCreateForDate: (dateISO: string) => void
+  onOpenCalendarSync: (voucher: Voucher) => void
 }
 
 interface CalendarSessionItem {
@@ -38,8 +44,10 @@ function toISO(year: number, monthIndex: number, day: number): string {
 
 export function ShootCalendar({
   vouchers,
+  settings,
   onEditVoucher,
   onCreateForDate,
+  onOpenCalendarSync,
 }: ShootCalendarProps) {
   const todayISO = getTodayISO()
   const now = new Date(`${todayISO}T00:00:00`)
@@ -170,7 +178,7 @@ export function ShootCalendar({
         <div>
           <h1 className="page-title">Lịch Chụp Studio</h1>
           <p className="page-subtitle">
-            Hiển thị từng buổi chụp từ tất cả phiếu xác nhận — theo dõi khung giờ, địa điểm và đặt lịch mới theo ngày.
+            Hiển thị từng buổi chụp từ tất cả phiếu xác nhận — theo dõi ekip phụ trách và gửi nhanh lịch qua Google Calendar.
           </p>
         </div>
         <button
@@ -317,6 +325,10 @@ export function ShootCalendar({
                 {selectedDaySessions.map((entry) => {
                   const totals = calculateTotals(entry.voucher)
                   const meta = STATUS_META[entry.voucher.status]
+                  const crew = getAssignedMembers(
+                    entry.session,
+                    settings.teamMembers
+                  )
                   return (
                     <div
                       key={entry.session.id}
@@ -359,11 +371,40 @@ export function ShootCalendar({
                         <MapPin size={12} />
                         <span>{entry.session.location || '—'}</span>
                       </div>
+                      {crew.length > 0 && (
+                        <div className="agenda-meta-row">
+                          <Users size={12} />
+                          <span>
+                            {crew.map((m) => m.name).join(', ')}
+                          </span>
+                        </div>
+                      )}
                       <div className="agenda-booking-footer">
                         <span className="agenda-code">{entry.voucher.code}</span>
                         <strong className="tabular-nums">
                           Còn lại: {formatVND(totals.remaining)}
                         </strong>
+                      </div>
+                      <div className="agenda-booking-actions">
+                        <button
+                          type="button"
+                          className="btn btn-soft btn-sm agenda-gcal-btn"
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            onOpenCalendarSync(entry.voucher)
+                          }}
+                        >
+                          {entry.session.googleEventId ? (
+                            <CheckCircle2 size={13} />
+                          ) : (
+                            <CalendarCheck2 size={13} />
+                          )}
+                          <span>
+                            {entry.session.googleEventId
+                              ? 'Đã đồng bộ · Gửi lại Google Lịch'
+                              : 'Gửi Google Lịch cho Team'}
+                          </span>
+                        </button>
                       </div>
                     </div>
                   )

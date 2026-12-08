@@ -1,8 +1,46 @@
-import type { ServicePreset, StudioSettings, Voucher } from '../types/studio'
+import type {
+  GoogleCalendarSettings,
+  ServicePreset,
+  StudioSettings,
+  TeamMember,
+  Voucher,
+} from '../types/studio'
 import { generateId, getTodayISO } from './format'
 
 const SETTINGS_KEY = 'kangphotos_studio_settings_v2'
 const VOUCHERS_KEY = 'kangphotos_studio_vouchers_v2'
+
+export const DEFAULT_GOOGLE_CALENDAR_SETTINGS: GoogleCalendarSettings = {
+  clientId: '',
+  calendarId: 'primary',
+  sendUpdates: 'all',
+  reminderMinutes: 60,
+  includeCustomerEmail: false,
+}
+
+export const DEFAULT_TEAM_MEMBERS: TeamMember[] = [
+  {
+    id: 'member-quang-hung',
+    name: 'Quang Hưng',
+    role: 'Phóng sự cưới (Photo)',
+    email: 'd.quanghung96@gmail.com',
+    phone: '0904921096',
+  },
+  {
+    id: 'member-truyen-thong',
+    name: 'Photographer 2',
+    role: 'Chụp truyền thống',
+    email: '',
+    phone: '',
+  },
+  {
+    id: 'member-quay-phim',
+    name: 'Videographer',
+    role: 'Quay phóng sự',
+    email: '',
+    phone: '',
+  },
+]
 
 export const DEFAULT_SERVICE_PRESETS: ServicePreset[] = [
   {
@@ -93,10 +131,13 @@ export const DEFAULT_STUDIO_SETTINGS: StudioSettings = {
   footerRightText: 'kangphotos',
   servicePresets: DEFAULT_SERVICE_PRESETS,
   quickDetailSnippets: DEFAULT_QUICK_DETAIL_SNIPPETS,
+  teamMembers: DEFAULT_TEAM_MEMBERS,
+  googleCalendar: DEFAULT_GOOGLE_CALENDAR_SETTINGS,
 }
 
 export function createSampleVouchers(settings: StudioSettings): Voucher[] {
   const nowIso = new Date().toISOString()
+  const leadId = settings.teamMembers[0]?.id
 
   return [
     {
@@ -117,6 +158,7 @@ export function createSampleVouchers(settings: StudioSettings): Voucher[] {
           startTime: '07:00',
           endTime: '11:00',
           location: 'Hải An',
+          assignedMemberIds: leadId ? [leadId] : [],
         },
         {
           id: generateId(),
@@ -125,6 +167,7 @@ export function createSampleVouchers(settings: StudioSettings): Voucher[] {
           startTime: '07:30',
           endTime: '11:00',
           location: 'An Đà',
+          assignedMemberIds: leadId ? [leadId] : [],
         },
       ],
       items: [
@@ -158,7 +201,8 @@ export function createSampleVouchers(settings: StudioSettings): Voucher[] {
         },
       ],
       terms: settings.defaultTerms,
-      internalNote: 'Ekip 2 máy ảnh (1 truyền thống nhà gái + 1 phóng sự) và 1 máy quay phóng sự.',
+      internalNote:
+        'Ekip 2 máy ảnh (1 truyền thống nhà gái + 1 phóng sự) và 1 máy quay phóng sự.',
     },
     {
       id: 'sample-thao-hoang-202612',
@@ -178,6 +222,7 @@ export function createSampleVouchers(settings: StudioSettings): Voucher[] {
           startTime: '08:00',
           endTime: '11:30',
           location: 'Lê Chân, Hải Phòng',
+          assignedMemberIds: leadId ? [leadId] : [],
         },
         {
           id: generateId(),
@@ -186,6 +231,7 @@ export function createSampleVouchers(settings: StudioSettings): Voucher[] {
           startTime: '16:30',
           endTime: '20:30',
           location: 'Trung tâm Tiệc cưới Hải Đăng',
+          assignedMemberIds: leadId ? [leadId] : [],
         },
       ],
       items: [
@@ -239,6 +285,7 @@ export function createSampleVouchers(settings: StudioSettings): Voucher[] {
           startTime: '06:30',
           endTime: '16:00',
           location: 'Nhà Hát Lớn & Biển Đồ Sơn',
+          assignedMemberIds: leadId ? [leadId] : [],
         },
       ],
       items: [
@@ -284,6 +331,7 @@ export function createSampleVouchers(settings: StudioSettings): Voucher[] {
           startTime: '07:00',
           endTime: '13:00',
           location: 'Ngô Quyền, Hải Phòng',
+          assignedMemberIds: leadId ? [leadId] : [],
         },
       ],
       items: [
@@ -335,6 +383,13 @@ export function loadStudioSettings(): StudioSettings {
         parsed.quickDetailSnippets.length > 0
           ? parsed.quickDetailSnippets
           : DEFAULT_QUICK_DETAIL_SNIPPETS,
+      teamMembers: Array.isArray(parsed.teamMembers)
+        ? parsed.teamMembers
+        : DEFAULT_TEAM_MEMBERS,
+      googleCalendar: {
+        ...DEFAULT_GOOGLE_CALENDAR_SETTINGS,
+        ...(parsed.googleCalendar || {}),
+      },
     }
   } catch {
     return DEFAULT_STUDIO_SETTINGS
@@ -391,6 +446,7 @@ export function createBlankVoucher(
         startTime: '07:00',
         endTime: '11:00',
         location: settings.defaultLocation || 'Hải Phòng',
+        assignedMemberIds: [],
       },
     ],
     items: [

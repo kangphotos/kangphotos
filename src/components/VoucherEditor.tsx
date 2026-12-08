@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import {
   Calendar,
+  CalendarCheck2,
+  CheckCircle2,
   CreditCard,
   Download,
   FilePlus2,
@@ -12,6 +14,7 @@ import {
   Sparkles,
   Trash2,
   User,
+  Users,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react'
@@ -46,6 +49,7 @@ interface VoucherEditorProps {
   onCreateNew: () => void
   onExportPng: (element: HTMLElement | null) => void
   onPrintPdf: () => void
+  onOpenCalendarSync: () => void
 }
 
 const STATUS_OPTIONS: VoucherStatus[] = [
@@ -66,6 +70,7 @@ export function VoucherEditor({
   onCreateNew,
   onExportPng,
   onPrintPdf,
+  onOpenCalendarSync,
 }: VoucherEditorProps) {
   const previewRef = useRef<HTMLDivElement | null>(null)
   const viewportRef = useRef<HTMLDivElement | null>(null)
@@ -76,7 +81,6 @@ export function VoucherEditor({
 
   const totals = calculateTotals(voucher)
 
-  // Dynamically fit 794px A4 voucher sheet into preview stage
   useEffect(() => {
     const el = viewportRef.current
     if (!el) return
@@ -122,6 +126,9 @@ export function VoucherEditor({
       startTime: last?.startTime || '07:00',
       endTime: last?.endTime || '11:00',
       location: settings.defaultLocation || '',
+      assignedMemberIds: last?.assignedMemberIds
+        ? [...last.assignedMemberIds]
+        : [],
     }
     updateField('sessions', [...voucher.sessions, nextSession])
   }
@@ -130,6 +137,19 @@ export function VoucherEditor({
     updateField(
       'sessions',
       voucher.sessions.map((s) => (s.id === id ? { ...s, ...patch } : s))
+    )
+  }
+
+  const toggleSessionMember = (sessionId: string, memberId: string) => {
+    updateField(
+      'sessions',
+      voucher.sessions.map((s) => {
+        if (s.id !== sessionId) return s
+        const current = new Set(s.assignedMemberIds ?? [])
+        if (current.has(memberId)) current.delete(memberId)
+        else current.add(memberId)
+        return { ...s, assignedMemberIds: Array.from(current) }
+      })
     )
   }
 
@@ -242,7 +262,10 @@ export function VoucherEditor({
   const applyQuickDepositPercent = (percent: number) => {
     const targetAmount = Math.round((totals.grandTotal * percent) / 100)
     if (percent === 100 && voucher.deposits.length > 0 && totals.remaining > 0) {
-      addDeposit(totals.remaining, `Thanh toán lần ${voucher.deposits.length + 1}`)
+      addDeposit(
+        totals.remaining,
+        `Thanh toán lần ${voucher.deposits.length + 1}`
+      )
       return
     }
     if (voucher.deposits.length === 0) {
@@ -378,22 +401,33 @@ export function VoucherEditor({
           </div>
         </section>
 
-        {/* Section 3: Multi-Session Schedule */}
+        {/* Section 3: Multi-Session Schedule & Internal Crew Assignment */}
         <section className="form-section">
           <div className="form-section-head form-section-head--between">
             <div className="form-section-head-title">
               <Calendar size={16} />
               <h2>Lịch chụp &amp; Chi tiết các buổi ({voucher.sessions.length})</h2>
             </div>
-            <button
-              type="button"
-              id="btn-add-session"
-              className="btn btn-outline btn-sm"
-              onClick={addSession}
-            >
-              <Plus size={14} />
-              <span>Thêm buổi</span>
-            </button>
+            <div className="item-actions-bar">
+              <button
+                type="button"
+                className="btn btn-soft btn-sm"
+                onClick={onOpenCalendarSync}
+                title="Gửi lịch làm việc lên Google Calendar & Email team"
+              >
+                <CalendarCheck2 size={14} />
+                <span>Gửi Google Lịch</span>
+              </button>
+              <button
+                type="button"
+                id="btn-add-session"
+                className="btn btn-outline btn-sm"
+                onClick={addSession}
+              >
+                <Plus size={14} />
+                <span>Thêm buổi</span>
+              </button>
+            </div>
           </div>
 
           <div className="stack-list">
@@ -415,6 +449,18 @@ export function VoucherEditor({
                       }
                       placeholder="VD: Nhà Gái, Nhà Trai, Lễ Ăn Hỏi..."
                     />
+                    {session.googleEventUrl && (
+                      <a
+                        href={session.googleEventUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="gcal-synced-link"
+                        title="Đã đồng bộ Google Calendar"
+                      >
+                        <CheckCircle2 size={13} />
+                        <span>G-Cal</span>
+                      </a>
+                    )}
                     <button
                       type="button"
                       className="icon-btn icon-btn--danger"
@@ -435,6 +481,19 @@ export function VoucherEditor({
                         onChange={(e) =>
                           updateSession(session.id, { date: e.target.value })
                         }
+                      />
+                    </label>
+                    <label className="field field--compact">
+                      <span>Địa điểm</span>
+                      <input
+                        type="text"
+                        value={session.location}
+                        onChange={(e) =>
+                          updateSession(session.id, {
+                            location: e.target.value,
+                          })
+                        }
+                        placeholder="VD: Hải An"
                       />
                     </label>
                     <label className="field field--compact">
@@ -459,20 +518,41 @@ export function VoucherEditor({
                         }
                       />
                     </label>
-                    <label className="field field--compact">
-                      <span>Địa điểm</span>
-                      <input
-                        type="text"
-                        value={session.location}
-                        onChange={(e) =>
-                          updateSession(session.id, {
-                            location: e.target.value,
-                          })
-                        }
-                        placeholder="VD: Hải An"
-                      />
-                    </label>
                   </div>
+
+                  {/* Internal Team Assignment (does not appear on customer voucher) */}
+                  {settings.teamMembers.length > 0 && (
+                    <div className="session-crew-bar">
+                      <span className="session-crew-label">
+                        <Users size={12} />
+                        <span>Ekip (gửi mail):</span>
+                      </span>
+                      <div className="team-chip-list">
+                        {settings.teamMembers.map((member) => {
+                          const selected = (
+                            session.assignedMemberIds ?? []
+                          ).includes(member.id)
+                          return (
+                            <button
+                              key={member.id}
+                              type="button"
+                              className={`team-chip team-chip--sm ${selected ? 'is-selected' : ''}`}
+                              onClick={() =>
+                                toggleSessionMember(session.id, member.id)
+                              }
+                              title={
+                                member.email
+                                  ? `${member.name} · ${member.email}`
+                                  : `${member.name} (chưa có email)`
+                              }
+                            >
+                              <span>{member.name || 'Thành viên'}</span>
+                            </button>
+                          )
+                        })}
+                      </div>
+                    </div>
+                  )}
                 </div>
               ))
             )}
@@ -797,7 +877,7 @@ export function VoucherEditor({
             />
           </label>
           <label className="field">
-            <span>Ghi chú nội bộ Studio (không in lên phiếu)</span>
+            <span>Ghi chú nội bộ Studio (không in lên phiếu, có đính kèm khi gửi lịch team)</span>
             <textarea
               rows={2}
               value={voucher.internalNote}
@@ -839,6 +919,16 @@ export function VoucherEditor({
             >
               <Printer size={16} />
               <span>In / PDF</span>
+            </button>
+            <button
+              type="button"
+              id="btn-open-gcal"
+              className="btn btn-soft"
+              onClick={onOpenCalendarSync}
+              title="Gửi lịch làm việc lên Google Calendar & Email cho team"
+            >
+              <CalendarCheck2 size={16} />
+              <span>Google Lịch</span>
             </button>
           </div>
 

@@ -7,6 +7,22 @@ export type VoucherStatus =
 
 export type PaymentMethod = 'transfer' | 'cash' | 'card'
 
+export interface TeamMember {
+  id: string
+  name: string
+  role: string
+  email: string
+  phone?: string
+}
+
+export interface GoogleCalendarSettings {
+  clientId: string
+  calendarId: string // default 'primary'
+  sendUpdates: 'all' | 'externalOnly' | 'none'
+  reminderMinutes: number
+  includeCustomerEmail: boolean
+}
+
 export interface ShootSession {
   id: string
   title: string // e.g. 'Nhà Gái', 'Nhà Trai'
@@ -14,6 +30,11 @@ export interface ShootSession {
   startTime: string // HH:mm
   endTime: string // HH:mm
   location: string // e.g. 'Hải An', 'An Đà'
+  assignedMemberIds?: string[] // Internal crew assignment (not shown on customer voucher)
+  extraAttendeeEmails?: string // Optional comma-separated ad-hoc emails
+  googleEventId?: string // Synced Google Calendar event ID (for updates)
+  googleEventUrl?: string // Direct link to event on Google Calendar
+  googleSyncedAt?: string // ISO timestamp of last sync
 }
 
 export interface VoucherItem {
@@ -87,6 +108,8 @@ export interface StudioSettings {
   footerRightText: string
   servicePresets: ServicePreset[]
   quickDetailSnippets: string[]
+  teamMembers: TeamMember[]
+  googleCalendar: GoogleCalendarSettings
 }
 
 export type AppTab = 'editor' | 'vouchers' | 'schedule' | 'settings'

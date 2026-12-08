@@ -5,6 +5,7 @@ import {
   PenSquare,
   Settings,
 } from 'lucide-react'
+import { CalendarSyncModal } from './components/CalendarSyncModal'
 import { ShootCalendar } from './components/ShootCalendar'
 import { StudioLogo } from './components/StudioLogo'
 import { StudioSettingsView } from './components/StudioSettingsView'
@@ -14,6 +15,7 @@ import { VoucherList } from './components/VoucherList'
 import { VoucherPreview } from './components/VoucherPreview'
 import type {
   AppTab,
+  ShootSession,
   StudioSettings,
   Voucher,
   VoucherStatus,
@@ -22,6 +24,7 @@ import { exportVoucherToPng, triggerPrintPdf } from './utils/export'
 import { generateId, generateVoucherCode, getTodayISO } from './utils/format'
 import {
   createBlankVoucher,
+  DEFAULT_STUDIO_SETTINGS,
   loadStudioSettings,
   loadVouchers,
   saveStudioSettings,
@@ -60,6 +63,9 @@ export function App() {
   const [exportVoucherTarget, setExportVoucherTarget] = useState<Voucher | null>(
     null
   )
+  const [calendarModalTargetId, setCalendarModalTargetId] = useState<
+    string | null
+  >(null)
   const [toasts, setToasts] = useState<ToastMessage[]>([])
 
   const hiddenExportRef = useRef<HTMLDivElement | null>(null)
@@ -70,7 +76,7 @@ export function App() {
       setToasts((prev) => [...prev, { id, type, text }])
       window.setTimeout(() => {
         setToasts((prev) => prev.filter((t) => t.id !== id))
-      }, 3600)
+      }, 4200)
     },
     []
   )
@@ -154,7 +160,13 @@ export function App() {
         status: 'pending',
         createdAt: nowIso,
         updatedAt: nowIso,
-        sessions: voucher.sessions.map((s) => ({ ...s, id: generateId() })),
+        sessions: voucher.sessions.map((s) => ({
+          ...s,
+          id: generateId(),
+          googleEventId: undefined,
+          googleEventUrl: undefined,
+          googleSyncedAt: undefined,
+        })),
         items: voucher.items.map((item) => ({ ...item, id: generateId() })),
         deposits: [],
       }
@@ -200,6 +212,27 @@ export function App() {
       addToast('Đã cập nhật trạng thái phiếu', 'info')
     },
     [activeVoucher.id, addToast]
+  )
+
+  const handleUpdateSessionsForVoucher = useCallback(
+    (voucherId: string, updatedSessions: ShootSession[]) => {
+      const nowIso = new Date().toISOString()
+      setVouchers((prev) =>
+        prev.map((v) =>
+          v.id === voucherId
+            ? { ...v, sessions: updatedSessions, updatedAt: nowIso }
+            : v
+        )
+      )
+      if (activeVoucher.id === voucherId) {
+        setActiveVoucher((prev) => ({
+          ...prev,
+          sessions: updatedSessions,
+          updatedAt: nowIso,
+        }))
+      }
+    },
+    [activeVoucher.id]
   )
 
   const handleExportEditorPng = useCallback(
@@ -308,7 +341,7 @@ export function App() {
       reader.onload = () => {
         try {
           const parsed = JSON.parse(String(reader.result || '{}')) as {
-            settings?: StudioSettings
+            settings?: Partial<StudioSettings>
             vouchers?: Voucher[]
           }
           if (Array.isArray(parsed.vouchers)) {
@@ -318,7 +351,16 @@ export function App() {
             }
           }
           if (parsed.settings && typeof parsed.settings === 'object') {
-            setSettings((prev) => ({ ...prev, ...parsed.settings }))
+            setSettings((prev) => ({
+              ...DEFAULT_STUDIO_SETTINGS,
+              ...prev,
+              ...parsed.settings,
+              googleCalendar: {
+                ...DEFAULT_STUDIO_SETTINGS.googleCalendar,
+                ...(prev.googleCalendar || {}),
+                ...(parsed.settings?.googleCalendar || {}),
+              },
+            }))
           }
           addToast('Đã khôi phục dữ liệu từ tệp JSON')
         } catch {
@@ -331,6 +373,11 @@ export function App() {
   )
 
   const printVoucher = exportVoucherTarget ?? activeVoucher
+  const calendarModalVoucher = calendarModalTargetId
+    ? activeVoucher.id === calendarModalTargetId
+      ? activeVoucher
+      : (vouchers.find((v) => v.id === calendarModalTargetId) ?? null)
+    : null
 
   return (
     <>
@@ -389,6 +436,9 @@ export function App() {
               onCreateNew={() => handleCreateNewVoucher()}
               onExportPng={handleExportEditorPng}
               onPrintPdf={() => handlePrintPdf(activeVoucher)}
+              onOpenCalendarSync={() =>
+                setCalendarModalTargetId(activeVoucher.id)
+              }
             />
           )}
 
@@ -402,6 +452,7 @@ export function App() {
               onStatusChange={handleStatusChange}
               onQuickExportPng={handleQuickExportPng}
               onQuickPrintPdf={handlePrintPdf}
+              onOpenCalendarSync={(v) => setCalendarModalTargetId(v.id)}
               onExportBackup={handleExportBackup}
               onImportBackup={handleImportBackup}
             />
@@ -410,8 +461,10 @@ export function App() {
           {activeTab === 'schedule' && (
             <ShootCalendar
               vouchers={vouchers}
+              settings={settings}
               onEditVoucher={handleEditVoucher}
               onCreateForDate={(dateISO) => handleCreateNewVoucher(dateISO)}
+              onOpenCalendarSync={(v) => setCalendarModalTargetId(v.id)}
             />
           )}
 
@@ -419,10 +472,25 @@ export function App() {
             <StudioSettingsView
               settings={settings}
               onSave={handleSaveSettings}
+              onNotify={addToast}
             />
           )}
         </main>
       </div>
+
+      {/* Google Calendar & Team Email Sync Modal */}
+      {calendarModalVoucher && (
+        <CalendarSyncModal
+          voucher={calendarModalVoucher}
+          settings={settings}
+          onClose={() => setCalendarModalTargetId(null)}
+          onUpdateSessions={(sessions) =>
+            handleUpdateSessionsForVoucher(calendarModalVoucher.id, sessions)
+          }
+          onOpenSettings={() => setActiveTab('settings')}
+          onNotify={addToast}
+        />
+      )}
 
       {/* Offscreen host for quick PNG export from List view */}
       {exportVoucherTarget && (

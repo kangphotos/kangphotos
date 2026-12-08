@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState } from 'react'
 import {
+  CalendarCheck2,
   Copy,
   Download,
   Edit3,
@@ -27,6 +28,7 @@ interface VoucherListProps {
   onStatusChange: (id: string, status: VoucherStatus) => void
   onQuickExportPng: (voucher: Voucher) => void
   onQuickPrintPdf: (voucher: Voucher) => void
+  onOpenCalendarSync: (voucher: Voucher) => void
   onExportBackup: () => void
   onImportBackup: (file: File) => void
 }
@@ -49,6 +51,7 @@ export function VoucherList({
   onStatusChange,
   onQuickExportPng,
   onQuickPrintPdf,
+  onOpenCalendarSync,
   onExportBackup,
   onImportBackup,
 }: VoucherListProps) {
@@ -106,7 +109,7 @@ export function VoucherList({
         <div>
           <h1 className="page-title">Danh sách Phiếu Xác Nhận</h1>
           <p className="page-subtitle">
-            Quản lý toàn bộ phiếu dịch vụ, theo dõi cọc nhiều đợt và xuất PNG/PDF gửi khách nhanh chóng.
+            Quản lý toàn bộ phiếu dịch vụ, theo dõi cọc nhiều đợt, gửi lịch Google Calendar và xuất PNG/PDF nhanh chóng.
           </p>
         </div>
         <div className="header-actions-group">
@@ -328,6 +331,14 @@ export function VoucherList({
                             onClick={() => onEdit(v)}
                           >
                             <Edit3 size={15} />
+                          </button>
+                          <button
+                            type="button"
+                            className="icon-btn icon-btn--accent"
+                            title="Gửi Google Lịch & Email Team"
+                            onClick={() => onOpenCalendarSync(v)}
+                          >
+                            <CalendarCheck2 size={15} />
                           </button>
                           <button
                             type="button"

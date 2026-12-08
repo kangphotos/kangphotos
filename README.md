@@ -18,10 +18,13 @@
 - **Quản lý Danh sách Phiếu:**
   - Thống kê nhanh tổng giá trị phiếu, tổng tiền đã cọc và số tiền còn phải thu.
   - Tìm kiếm, lọc theo trạng thái, nhân bản phiếu, xuất PNG/PDF nhanh và **Sao lưu / Khôi phục JSON**.
-- **Lịch Chụp Studio:**
-  - Lịch tháng tự động hiển thị từng buổi chụp từ tất cả phiếu xác nhận, xem chi tiết lịch trong ngày & danh sách buổi chụp sắp tới.
+- **Lịch Chụp Studio & Liên kết Google Calendar (Gửi lịch làm qua Email Team):**
+  - Lịch tháng tự động hiển thị từng buổi chụp từ tất cả phiếu xác nhận, xem chi tiết ekip phụ trách trong ngày & danh sách buổi chụp sắp tới.
+  - Quản lý danh sách thành viên Team (Tên, Vai trò, Email) trong **Cài đặt Studio** và phân công ekip theo từng buổi chụp (lưu nội bộ, không ảnh hưởng mẫu phiếu gửi khách).
+  - **Cách 1 (Dùng ngay không cần cấu hình):** Mở sẵn sự kiện Google Calendar kèm đầy đủ thông tin buổi chụp & email khách mời (`&add=email`), xuất tệp lịch chuẩn `.ics` gộp tất cả các buổi, hoặc mở email soạn sẵn gửi team.
+  - **Cách 2 (Đồng bộ 1-click Google Calendar API):** Nhập Google OAuth 2.0 Web Client ID trong **Cài đặt Studio** để tạo/cập nhật sự kiện trực tiếp và tự động gửi email mời (`sendUpdates=all`) tới toàn bộ thành viên team.
 - **Cài đặt Studio:**
-  - Tuỳ chỉnh tên Studio, địa chỉ, số điện thoại, email, logo (mặc định logo vuông đen `Taken by Kangphotos`), màu nhấn, điều khoản mặc định và bảng giá dịch vụ mẫu.
+  - Tuỳ chỉnh tên Studio, địa chỉ, số điện thoại, email, logo (mặc định logo vuông đen `Taken by Kangphotos`), màu nhấn, điều khoản mặc định, bảng giá mẫu, danh sách thành viên Team và cấu hình Google Calendar.
 - **Tự động triển khai GitHub Pages:**
   - Workflow [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml) tự động build và deploy lên GitHub Pages khi push lên nhánh `main`.
 
