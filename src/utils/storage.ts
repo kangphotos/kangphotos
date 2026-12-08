@@ -1,5 +1,6 @@
 import type {
   GoogleCalendarSettings,
+  LocalSyncMeta,
   ServicePreset,
   StudioSettings,
   TeamMember,
@@ -9,6 +10,7 @@ import { generateId, getTodayISO } from './format'
 
 const SETTINGS_KEY = 'kangphotos_studio_settings_v2'
 const VOUCHERS_KEY = 'kangphotos_studio_vouchers_v2'
+const SYNC_META_KEY = 'kangphotos_studio_sync_meta_v2'
 
 export const DEFAULT_GOOGLE_CALENDAR_SETTINGS: GoogleCalendarSettings = {
   clientId: '',
@@ -16,6 +18,15 @@ export const DEFAULT_GOOGLE_CALENDAR_SETTINGS: GoogleCalendarSettings = {
   sendUpdates: 'all',
   reminderMinutes: 60,
   includeCustomerEmail: false,
+  autoSyncDrive: true,
+}
+
+export const DEFAULT_SYNC_META: LocalSyncMeta = {
+  hasUserEdited: false,
+  settingsUpdatedAt: '1970-01-01T00:00:00.000Z',
+  deletedVoucherIds: {},
+  lastDriveSyncAt: null,
+  driveFileId: null,
 }
 
 export const DEFAULT_TEAM_MEMBERS: TeamMember[] = [
@@ -418,6 +429,28 @@ export function loadVouchers(settings: StudioSettings): Voucher[] {
 
 export function saveVouchers(vouchers: Voucher[]): void {
   localStorage.setItem(VOUCHERS_KEY, JSON.stringify(vouchers))
+}
+
+export function loadSyncMeta(): LocalSyncMeta {
+  try {
+    const raw = localStorage.getItem(SYNC_META_KEY)
+    if (!raw) return { ...DEFAULT_SYNC_META }
+    const parsed = JSON.parse(raw) as Partial<LocalSyncMeta>
+    return {
+      ...DEFAULT_SYNC_META,
+      ...parsed,
+      deletedVoucherIds:
+        parsed.deletedVoucherIds && typeof parsed.deletedVoucherIds === 'object'
+          ? parsed.deletedVoucherIds
+          : {},
+    }
+  } catch {
+    return { ...DEFAULT_SYNC_META }
+  }
+}
+
+export function saveSyncMeta(meta: LocalSyncMeta): void {
+  localStorage.setItem(SYNC_META_KEY, JSON.stringify(meta))
 }
 
 export function createBlankVoucher(

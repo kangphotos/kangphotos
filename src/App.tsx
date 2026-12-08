@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   CalendarDays,
+  Cloud,
+  CloudCheck,
   FileSpreadsheet,
   PenSquare,
+  RefreshCw,
   Settings,
 } from 'lucide-react'
 import { CalendarSyncModal } from './components/CalendarSyncModal'
@@ -16,6 +19,7 @@ import { VoucherList } from './components/VoucherList'
 import { VoucherPreview } from './components/VoucherPreview'
 import type {
   AppTab,
+  LocalSyncMeta,
   ShootSession,
   StudioSettings,
   Voucher,
@@ -24,6 +28,11 @@ import type {
 import { exportVoucherToPng, triggerPrintPdf } from './utils/export'
 import { generateId, generateVoucherCode, getTodayISO } from './utils/format'
 import {
+  type DriveSyncMode,
+  isDriveSessionActive,
+  syncWithGoogleDrive,
+} from './utils/googleDriveSync'
+import {
   applyDraftToVoucher,
   type ParsedVoucherDraft,
 } from './utils/smartImport'
@@ -31,8 +40,10 @@ import {
   createBlankVoucher,
   DEFAULT_STUDIO_SETTINGS,
   loadStudioSettings,
+  loadSyncMeta,
   loadVouchers,
   saveStudioSettings,
+  saveSyncMeta,
   saveVouchers,
 } from './utils/storage'
 
@@ -47,13 +58,37 @@ const NAV_TABS: Array<{
   { id: 'settings', label: 'Cài đặt Studio', icon: Settings },
 ]
 
+function formatShortTime(iso: string | null): string {
+  if (!iso) return ''
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return ''
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+}
+
+function readIncomingGoogleClientId(): string {
+  if (typeof window === 'undefined') return ''
+  const params = new URLSearchParams(window.location.search)
+  return params.get('gclient')?.trim() || ''
+}
+
 export function App() {
-  const [settings, setSettings] = useState<StudioSettings>(() =>
-    loadStudioSettings()
-  )
+  const [incomingClientId] = useState<string>(() => readIncomingGoogleClientId())
+  const [settings, setSettings] = useState<StudioSettings>(() => {
+    const loaded = loadStudioSettings()
+    const fromUrl = readIncomingGoogleClientId()
+    if (!fromUrl) return loaded
+    return {
+      ...loaded,
+      googleCalendar: {
+        ...loaded.googleCalendar,
+        clientId: fromUrl,
+      },
+    }
+  })
   const [vouchers, setVouchers] = useState<Voucher[]>(() =>
     loadVouchers(loadStudioSettings())
   )
+  const [syncMeta, setSyncMeta] = useState<LocalSyncMeta>(() => loadSyncMeta())
   const [activeTab, setActiveTab] = useState<AppTab>('editor')
   const [activeVoucher, setActiveVoucher] = useState<Voucher>(() => {
     const initialSettings = loadStudioSettings()
@@ -65,6 +100,7 @@ export function App() {
     return createBlankVoucher(initialSettings, code)
   })
   const [isExportingPng, setIsExportingPng] = useState(false)
+  const [isDriveSyncing, setIsDriveSyncing] = useState(false)
   const [exportVoucherTarget, setExportVoucherTarget] = useState<Voucher | null>(
     null
   )
@@ -75,6 +111,8 @@ export function App() {
   const [toasts, setToasts] = useState<ToastMessage[]>([])
 
   const hiddenExportRef = useRef<HTMLDivElement | null>(null)
+  const autoSyncRevisionRef = useRef(0)
+  const driveSyncingRef = useRef(false)
 
   const addToast = useCallback(
     (text: string, type: ToastMessage['type'] = 'success') => {
@@ -82,7 +120,7 @@ export function App() {
       setToasts((prev) => [...prev, { id, type, text }])
       window.setTimeout(() => {
         setToasts((prev) => prev.filter((t) => t.id !== id))
-      }, 4200)
+      }, 4400)
     },
     []
   )
@@ -90,6 +128,25 @@ export function App() {
   const dismissToast = useCallback((id: string) => {
     setToasts((prev) => prev.filter((t) => t.id !== id))
   }, [])
+
+  // Clean ?gclient query param from address bar after initial capture
+  useEffect(() => {
+    if (!incomingClientId) return
+    const params = new URLSearchParams(window.location.search)
+    if (params.has('gclient')) {
+      params.delete('gclient')
+      const cleanQuery = params.toString()
+      const cleanUrl = `${window.location.pathname}${cleanQuery ? `?${cleanQuery}` : ''}${window.location.hash}`
+      window.history.replaceState({}, '', cleanUrl)
+    }
+    const timer = window.setTimeout(() => {
+      addToast(
+        'Đã nhận mã Google Client ID! Bấm nút "Đồng bộ Drive" trên thanh trên cùng để tải toàn bộ dữ liệu Studio.',
+        'info'
+      )
+    }, 150)
+    return () => window.clearTimeout(timer)
+  }, [incomingClientId, addToast])
 
   useEffect(() => {
     saveVouchers(vouchers)
@@ -99,7 +156,123 @@ export function App() {
     saveStudioSettings(settings)
   }, [settings])
 
+  useEffect(() => {
+    saveSyncMeta(syncMeta)
+  }, [syncMeta])
+
+  const markLocalDirty = useCallback(() => {
+    autoSyncRevisionRef.current += 1
+  }, [])
+
   const isExistingActive = vouchers.some((v) => v.id === activeVoucher.id)
+
+  const handleDriveSync = useCallback(
+    async (
+      mode: DriveSyncMode = 'merge',
+      settingsOverride?: StudioSettings,
+      silent = false
+    ) => {
+      if (driveSyncingRef.current) return
+      const effectiveSettings = settingsOverride ?? settings
+      const clientId = effectiveSettings.googleCalendar.clientId.trim()
+
+      if (!clientId) {
+        if (!silent) {
+          setActiveTab('settings')
+          addToast(
+            'Nhập Google Client ID trong Cài đặt Studio để bật đồng bộ PC ↔ Điện thoại qua Google Drive.',
+            'info'
+          )
+        }
+        return
+      }
+
+      driveSyncingRef.current = true
+      setIsDriveSyncing(true)
+      try {
+        const result = await syncWithGoogleDrive({
+          vouchers,
+          settings: effectiveSettings,
+          meta: syncMeta,
+          mode,
+          silentOnly: silent,
+        })
+
+        setVouchers(result.vouchers)
+        setSettings(result.settings)
+        setSyncMeta(result.meta)
+
+        setActiveVoucher((curr) => {
+          const updated = result.vouchers.find((v) => v.id === curr.id)
+          if (updated) return updated
+          if (mode === 'pull' && result.vouchers.length > 0) {
+            return result.vouchers[0]
+          }
+          if (!syncMeta.hasUserEdited && result.vouchers.length > 0) {
+            return result.vouchers[0]
+          }
+          return curr
+        })
+
+        if (!silent) {
+          if (mode === 'pull') {
+            addToast(
+              `Đã tải ${result.vouchers.length} phiếu & cài đặt từ Google Drive!`
+            )
+          } else if (mode === 'push') {
+            addToast(
+              `Đã đẩy ${result.vouchers.length} phiếu & cài đặt lên Google Drive!`
+            )
+          } else {
+            const summary = result.hadRemoteFile
+              ? `Đồng bộ Google Drive thành công (nhận ${result.pulledCount}, gửi ${result.pushedCount} thay đổi)!`
+              : `Đã tạo bản đồng bộ đầu tiên (${result.vouchers.length} phiếu) trên Google Drive!`
+            addToast(summary)
+          }
+        }
+      } catch (err) {
+        if (!silent) {
+          const msg =
+            err instanceof Error
+              ? err.message
+              : 'Không thể đồng bộ Google Drive.'
+          addToast(msg, 'error')
+        }
+      } finally {
+        driveSyncingRef.current = false
+        setIsDriveSyncing(false)
+      }
+    },
+    [settings, vouchers, syncMeta, addToast]
+  )
+
+  // Automatic background Google Drive sync (debounced 2.5s) when signed in & autoSyncDrive enabled
+  const [autoSyncTick, setAutoSyncTick] = useState(0)
+  const scheduleAutoSync = useCallback(() => {
+    markLocalDirty()
+    setAutoSyncTick((t) => t + 1)
+  }, [markLocalDirty])
+
+  useEffect(() => {
+    if (autoSyncTick === 0) return
+    const clientId = settings.googleCalendar.clientId.trim()
+    if (
+      !settings.googleCalendar.autoSyncDrive ||
+      !clientId ||
+      !isDriveSessionActive(clientId)
+    ) {
+      return
+    }
+    const timer = window.setTimeout(() => {
+      void handleDriveSync('merge', undefined, true)
+    }, 2500)
+    return () => window.clearTimeout(timer)
+  }, [
+    autoSyncTick,
+    settings.googleCalendar.autoSyncDrive,
+    settings.googleCalendar.clientId,
+    handleDriveSync,
+  ])
 
   const handleSaveActiveVoucher = useCallback(() => {
     const nowIso = new Date().toISOString()
@@ -123,6 +296,16 @@ export function App() {
       }
       return [normalized, ...prev]
     })
+    setSyncMeta((prev) => {
+      const nextDeleted = { ...prev.deletedVoucherIds }
+      delete nextDeleted[normalized.id]
+      return {
+        ...prev,
+        hasUserEdited: true,
+        deletedVoucherIds: nextDeleted,
+      }
+    })
+    scheduleAutoSync()
 
     const displayName = normalized.customerName.trim() || normalized.code
     addToast(
@@ -130,7 +313,14 @@ export function App() {
         ? `Đã cập nhật phiếu của ${displayName}`
         : `Đã lưu phiếu mới của ${displayName}`
     )
-  }, [activeVoucher, isExistingActive, settings.codePrefix, vouchers, addToast])
+  }, [
+    activeVoucher,
+    isExistingActive,
+    settings.codePrefix,
+    vouchers,
+    scheduleAutoSync,
+    addToast,
+  ])
 
   const handleCreateNewVoucher = useCallback(
     (shootDate?: string) => {
@@ -172,22 +362,36 @@ export function App() {
           googleEventId: undefined,
           googleEventUrl: undefined,
           googleSyncedAt: undefined,
+          attendeeResponses: undefined,
         })),
         items: voucher.items.map((item) => ({ ...item, id: generateId() })),
         deposits: [],
       }
       setVouchers((prev) => [duplicated, ...prev])
       setActiveVoucher(duplicated)
+      setSyncMeta((prev) => ({ ...prev, hasUserEdited: true }))
+      scheduleAutoSync()
       setActiveTab('editor')
       addToast(`Đã nhân bản thành phiếu ${nextCode}`)
     },
-    [settings.codePrefix, vouchers, addToast]
+    [settings.codePrefix, vouchers, scheduleAutoSync, addToast]
   )
 
   const handleDeleteVoucher = useCallback(
     (id: string) => {
+      const nowIso = new Date().toISOString()
       const target = vouchers.find((v) => v.id === id)
       setVouchers((prev) => prev.filter((v) => v.id !== id))
+      setSyncMeta((prev) => ({
+        ...prev,
+        hasUserEdited: true,
+        deletedVoucherIds: {
+          ...prev.deletedVoucherIds,
+          [id]: nowIso,
+        },
+      }))
+      scheduleAutoSync()
+
       if (activeVoucher.id === id) {
         const remaining = vouchers.filter((v) => v.id !== id)
         if (remaining.length > 0) {
@@ -201,7 +405,7 @@ export function App() {
         addToast(`Đã xoá phiếu ${target.customerName || target.code}`, 'info')
       }
     },
-    [vouchers, activeVoucher.id, settings, addToast]
+    [vouchers, activeVoucher.id, settings, scheduleAutoSync, addToast]
   )
 
   const handleStatusChange = useCallback(
@@ -215,9 +419,11 @@ export function App() {
       if (activeVoucher.id === id) {
         setActiveVoucher((prev) => ({ ...prev, status, updatedAt: nowIso }))
       }
+      setSyncMeta((prev) => ({ ...prev, hasUserEdited: true }))
+      scheduleAutoSync()
       addToast('Đã cập nhật trạng thái phiếu', 'info')
     },
-    [activeVoucher.id, addToast]
+    [activeVoucher.id, scheduleAutoSync, addToast]
   )
 
   const handleUpdateSessionsForVoucher = useCallback(
@@ -237,8 +443,10 @@ export function App() {
           updatedAt: nowIso,
         }))
       }
+      setSyncMeta((prev) => ({ ...prev, hasUserEdited: true }))
+      scheduleAutoSync()
     },
-    [activeVoucher.id]
+    [activeVoucher.id, scheduleAutoSync]
   )
 
   const handleExportEditorPng = useCallback(
@@ -313,10 +521,17 @@ export function App() {
 
   const handleSaveSettings = useCallback(
     (next: StudioSettings) => {
+      const nowIso = new Date().toISOString()
       setSettings(next)
+      setSyncMeta((prev) => ({
+        ...prev,
+        hasUserEdited: true,
+        settingsUpdatedAt: nowIso,
+      }))
+      scheduleAutoSync()
       addToast('Đã lưu cài đặt Studio')
     },
-    [addToast]
+    [scheduleAutoSync, addToast]
   )
 
   const handleExportBackup = useCallback(() => {
@@ -368,6 +583,12 @@ export function App() {
               },
             }))
           }
+          setSyncMeta((prev) => ({
+            ...prev,
+            hasUserEdited: true,
+            settingsUpdatedAt: new Date().toISOString(),
+          }))
+          scheduleAutoSync()
           addToast('Đã khôi phục dữ liệu từ tệp JSON')
         } catch {
           addToast('Tệp JSON không hợp lệ', 'error')
@@ -375,7 +596,7 @@ export function App() {
       }
       reader.readAsText(file)
     },
-    [addToast]
+    [scheduleAutoSync, addToast]
   )
 
   const printVoucher = exportVoucherTarget ?? activeVoucher
@@ -415,6 +636,9 @@ export function App() {
     [settings, vouchers, addToast]
   )
 
+  const hasClientId = Boolean(settings.googleCalendar.clientId.trim())
+  const driveSyncedTime = formatShortTime(syncMeta.lastDriveSyncAt)
+
   return (
     <>
       <div className="app-shell no-print">
@@ -436,27 +660,59 @@ export function App() {
               </div>
             </button>
 
-            <nav className="nav-tabs" aria-label="Điều hướng chính">
-              {NAV_TABS.map((tab) => {
-                const Icon = tab.icon
-                const isActive = activeTab === tab.id
-                return (
-                  <button
-                    key={tab.id}
-                    id={`nav-tab-${tab.id}`}
-                    type="button"
-                    className={`nav-tab ${isActive ? 'is-active' : ''}`}
-                    onClick={() => setActiveTab(tab.id)}
-                  >
-                    <Icon size={16} />
-                    <span>{tab.label}</span>
-                    {tab.id === 'vouchers' && (
-                      <span className="nav-count">{vouchers.length}</span>
-                    )}
-                  </button>
-                )
-              })}
-            </nav>
+            <div className="top-nav-right">
+              <nav className="nav-tabs" aria-label="Điều hướng chính">
+                {NAV_TABS.map((tab) => {
+                  const Icon = tab.icon
+                  const isActive = activeTab === tab.id
+                  return (
+                    <button
+                      key={tab.id}
+                      id={`nav-tab-${tab.id}`}
+                      type="button"
+                      className={`nav-tab ${isActive ? 'is-active' : ''}`}
+                      onClick={() => setActiveTab(tab.id)}
+                    >
+                      <Icon size={16} />
+                      <span>{tab.label}</span>
+                      {tab.id === 'vouchers' && (
+                        <span className="nav-count">{vouchers.length}</span>
+                      )}
+                    </button>
+                  )
+                })}
+              </nav>
+
+              <button
+                type="button"
+                id="btn-top-drive-sync"
+                className={`drive-nav-pill ${hasClientId && driveSyncedTime ? 'is-synced' : ''} ${hasClientId && !driveSyncedTime ? 'is-ready' : ''}`}
+                disabled={isDriveSyncing}
+                onClick={() => void handleDriveSync('merge')}
+                title={
+                  hasClientId
+                    ? syncMeta.lastDriveSyncAt
+                      ? `Đồng bộ Google Drive (lần cuối ${driveSyncedTime}) — Bấm để đồng bộ ngay`
+                      : 'Bấm để đồng bộ dữ liệu PC ↔ Điện thoại qua Google Drive'
+                    : 'Cấu hình Google Drive để đồng bộ dữ liệu giữa PC và điện thoại'
+                }
+              >
+                {isDriveSyncing ? (
+                  <RefreshCw size={14} className="spin-icon" />
+                ) : hasClientId && driveSyncedTime ? (
+                  <CloudCheck size={14} />
+                ) : (
+                  <Cloud size={14} />
+                )}
+                <span>
+                  {isDriveSyncing
+                    ? 'Đang đồng bộ...'
+                    : hasClientId && driveSyncedTime
+                      ? `Drive · ${driveSyncedTime}`
+                      : 'Đồng bộ Drive'}
+                </span>
+              </button>
+            </div>
           </div>
         </header>
 
@@ -508,8 +764,14 @@ export function App() {
 
           {activeTab === 'settings' && (
             <StudioSettingsView
+              key={`${settings.googleCalendar.clientId}:${syncMeta.lastDriveSyncAt || ''}`}
               settings={settings}
+              syncMeta={syncMeta}
+              isDriveSyncing={isDriveSyncing}
               onSave={handleSaveSettings}
+              onDriveSync={(mode, override) =>
+                void handleDriveSync(mode, override, false)
+              }
               onNotify={addToast}
             />
           )}

@@ -13,6 +13,8 @@ const TIMEZONE = 'Asia/Ho_Chi_Minh'
 const TZ_OFFSET = '+07:00'
 export const CALENDAR_SCOPE = 'https://www.googleapis.com/auth/calendar.events'
 export const GMAIL_SEND_SCOPE = 'https://www.googleapis.com/auth/gmail.send'
+export const DRIVE_APPDATA_SCOPE =
+  'https://www.googleapis.com/auth/drive.appdata'
 const GIS_SCRIPT_SRC = 'https://accounts.google.com/gsi/client'
 
 export const RSVP_META: Record<
@@ -671,7 +673,7 @@ export async function requestGoogleCalendarToken(
 ): Promise<string> {
   return requestGoogleAccessToken(
     clientId,
-    [CALENDAR_SCOPE, GMAIL_SEND_SCOPE],
+    [CALENDAR_SCOPE, GMAIL_SEND_SCOPE, DRIVE_APPDATA_SCOPE],
     forceConsent
   )
 }

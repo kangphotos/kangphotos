@@ -5,20 +5,26 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Cloud,
+  CloudDownload,
+  CloudUpload,
   Copy,
   FileText,
   Layers,
   LogOut,
   Palette,
   Plus,
+  RefreshCw,
   RotateCcw,
   Save,
+  Smartphone,
   Trash2,
   Upload,
   Users,
 } from 'lucide-react'
 import type {
   GoogleCalendarSettings,
+  LocalSyncMeta,
   ServicePreset,
   StudioSettings,
   TeamMember,
@@ -29,12 +35,19 @@ import {
   requestGoogleCalendarToken,
   signOutGoogleCalendar,
 } from '../utils/googleCalendar'
+import {
+  buildMobileSyncLink,
+  type DriveSyncMode,
+} from '../utils/googleDriveSync'
 import { DEFAULT_STUDIO_SETTINGS } from '../utils/storage'
 import { StudioLogo } from './StudioLogo'
 
 interface StudioSettingsViewProps {
   settings: StudioSettings
+  syncMeta: LocalSyncMeta
+  isDriveSyncing: boolean
   onSave: (next: StudioSettings) => void
+  onDriveSync: (mode: DriveSyncMode, settingsOverride?: StudioSettings) => void
   onNotify: (text: string, type?: 'success' | 'info' | 'error') => void
 }
 
@@ -48,7 +61,10 @@ const ACCENT_SWATCHES = [
 
 export function StudioSettingsView({
   settings,
+  syncMeta,
+  isDriveSyncing,
   onSave,
+  onDriveSync,
   onNotify,
 }: StudioSettingsViewProps) {
   const [draft, setDraft] = useState<StudioSettings>(settings)
@@ -58,6 +74,17 @@ export function StudioSettingsView({
     hasActiveGoogleSession(settings.googleCalendar.clientId)
   )
   const logoInputRef = useRef<HTMLInputElement | null>(null)
+
+  const formatSyncTimestamp = (iso: string | null) => {
+    if (!iso) return 'Chưa đồng bộ lần nào'
+    const d = new Date(iso)
+    if (Number.isNaN(d.getTime())) return 'Chưa đồng bộ'
+    const hh = String(d.getHours()).padStart(2, '0')
+    const mm = String(d.getMinutes()).padStart(2, '0')
+    const dd = String(d.getDate()).padStart(2, '0')
+    const mo = String(d.getMonth() + 1).padStart(2, '0')
+    return `${hh}:${mm} · ${dd}/${mo}/${d.getFullYear()}`
+  }
 
   const currentOrigin =
     typeof window !== 'undefined'
@@ -523,12 +550,12 @@ export function StudioSettingsView({
             </div>
           </section>
 
-          {/* Google Calendar Integration */}
+          {/* Google Integration: Calendar + Gmail + Drive Sync */}
           <section className="form-section" id="section-google-calendar">
             <div className="form-section-head form-section-head--between">
               <div className="form-section-head-title">
                 <CalendarCheck2 size={16} />
-                <h2>Liên kết Google Calendar (Gửi lịch qua Email)</h2>
+                <h2>Liên kết Google (Lịch · Gmail · Đồng bộ Drive PC ↔ Điện thoại)</h2>
               </div>
               {googleConnected && (
                 <span className="gcal-status-pill is-connected">
@@ -539,11 +566,11 @@ export function StudioSettingsView({
             </div>
 
             <p className="section-helper-text">
-              <strong>Cách 1 (Mở Google Lịch / Mở Gmail / Tải .ics)</strong> luôn hoạt động ngay không cần cài đặt. Dán thêm <strong>Google OAuth Client ID</strong> bên dưới để bật <strong>Cách 2 (Đồng bộ Google Lịch 1-click, đọc trạng thái xác nhận RSVP và gửi Gmail HTML kèm .ics trực tiếp)</strong>.
+              Dùng <strong>chung 1 Google OAuth Client ID</strong> (miễn phí) cho cả 3 tính năng: <strong>Đồng bộ dữ liệu PC ↔ Điện thoại qua Google Drive</strong>, <strong>Google Calendar API + RSVP</strong> và <strong>Gmail API</strong>.
             </p>
 
             <label className="field">
-              <span>Google OAuth 2.0 Web Client ID (tuỳ chọn cho Cách 2)</span>
+              <span>Google OAuth 2.0 Web Client ID</span>
               <input
                 id="input-gcal-client-id"
                 type="text"
@@ -554,6 +581,116 @@ export function StudioSettingsView({
                 placeholder="1234567890-xxxx.apps.googleusercontent.com"
               />
             </label>
+
+            {/* Google Drive Cross-Device Sync Box */}
+            <div className="drive-sync-panel">
+              <div className="drive-sync-panel-head">
+                <div className="drive-sync-title">
+                  <Cloud size={15} />
+                  <span>Đồng bộ đám mây Google Drive (PC ↔ Điện thoại)</span>
+                </div>
+                <span className="drive-sync-time">
+                  {formatSyncTimestamp(syncMeta.lastDriveSyncAt)}
+                </span>
+              </div>
+              <p className="drive-sync-desc">
+                Lưu an toàn vào thư mục ứng dụng riêng trên Google Drive của bạn (<code>appDataFolder</code>). Tự động gộp thông minh phiếu &amp; cài đặt mới nhất giữa PC và điện thoại.
+              </p>
+
+              <label className="checkbox-row">
+                <input
+                  type="checkbox"
+                  checked={draft.googleCalendar.autoSyncDrive}
+                  onChange={(e) =>
+                    updateGoogleField('autoSyncDrive', e.target.checked)
+                  }
+                />
+                <span>
+                  Tự động đồng bộ Google Drive sau mỗi lần lưu phiếu / cài đặt (khi đã đăng nhập Google)
+                </span>
+              </label>
+
+              <div className="drive-sync-buttons">
+                <button
+                  type="button"
+                  id="btn-settings-drive-merge"
+                  className="btn btn-accent btn-sm"
+                  disabled={
+                    isDriveSyncing || !draft.googleCalendar.clientId.trim()
+                  }
+                  onClick={() => {
+                    onSave(draft)
+                    onDriveSync('merge', draft)
+                  }}
+                >
+                  <RefreshCw
+                    size={14}
+                    className={isDriveSyncing ? 'spin-icon' : ''}
+                  />
+                  <span>
+                    {isDriveSyncing
+                      ? 'Đang đồng bộ...'
+                      : 'Đồng bộ ngay (2 chiều)'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  id="btn-settings-drive-pull"
+                  className="btn btn-outline btn-sm"
+                  disabled={
+                    isDriveSyncing || !draft.googleCalendar.clientId.trim()
+                  }
+                  onClick={() => {
+                    onSave(draft)
+                    onDriveSync('pull', draft)
+                  }}
+                  title="Tải dữ liệu từ Google Drive về máy này"
+                >
+                  <CloudDownload size={14} />
+                  <span>Tải từ Drive</span>
+                </button>
+                <button
+                  type="button"
+                  id="btn-settings-drive-push"
+                  className="btn btn-outline btn-sm"
+                  disabled={
+                    isDriveSyncing || !draft.googleCalendar.clientId.trim()
+                  }
+                  onClick={() => {
+                    onSave(draft)
+                    onDriveSync('push', draft)
+                  }}
+                  title="Đẩy dữ liệu máy này lên ghi đè Google Drive"
+                >
+                  <CloudUpload size={14} />
+                  <span>Đẩy lên Drive</span>
+                </button>
+              </div>
+
+              {draft.googleCalendar.clientId.trim() && (
+                <div className="mobile-link-box">
+                  <div className="mobile-link-info">
+                    <Smartphone size={14} />
+                    <span>
+                      <strong>Mở nhanh trên điện thoại:</strong> Gửi link này qua Zalo để tự điền sẵn Client ID trên điện thoại (không cần gõ tay).
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    id="btn-copy-mobile-link"
+                    className="btn btn-soft btn-xs"
+                    onClick={() =>
+                      copyOrigin(
+                        buildMobileSyncLink(draft.googleCalendar.clientId)
+                      )
+                    }
+                  >
+                    <Copy size={12} />
+                    <span>Copy link điện thoại</span>
+                  </button>
+                </div>
+              )}
+            </div>
 
             <div className="form-grid-3">
               <label className="field field--compact">
@@ -657,7 +794,7 @@ export function StudioSettingsView({
                     Mở <strong>Google Cloud Console</strong> → Tạo project mới (VD: <code>KangPhotos</code>).
                   </li>
                   <li>
-                    Vào <strong>APIs &amp; Services → Library</strong> → tìm và bấm <strong>Enable</strong> cho cả <strong>Google Calendar API</strong> và <strong>Gmail API</strong>.
+                    Vào <strong>APIs &amp; Services → Library</strong> → bật (<strong>Enable</strong>) cả 3 API: <strong>Google Drive API</strong> (đồng bộ PC ↔ điện thoại), <strong>Google Calendar API</strong> và <strong>Gmail API</strong>.
                   </li>
                   <li>
                     Vào <strong>OAuth consent screen</strong> → chọn <strong>External</strong> → thêm email của bạn vào mục <strong>Test users</strong>.
@@ -693,7 +830,7 @@ export function StudioSettingsView({
                     )}
                   </li>
                   <li>
-                    Copy <strong>Client ID</strong> dán vào ô phía trên và bấm <strong>Lưu cài đặt</strong>.
+                    Copy <strong>Client ID</strong> dán vào ô phía trên, bấm <strong>Lưu cài đặt</strong> → dùng nút <strong>Copy link điện thoại</strong> gửi sang điện thoại để đăng nhập &amp; đồng bộ 2 máy!
                   </li>
                 </ol>
               </div>

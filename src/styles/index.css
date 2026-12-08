@@ -2815,6 +2815,152 @@ a.btn {
   }
 }
 
+/* ==========================================================================
+   GOOGLE DRIVE CROSS-DEVICE SYNC UI
+   ========================================================================== */
+
+.top-nav-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.drive-nav-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-subtle);
+  color: var(--ink-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.15s ease;
+}
+
+.drive-nav-pill:hover {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.drive-nav-pill.is-ready {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.drive-nav-pill.is-synced {
+  border-color: #bbf7d0;
+  background: #f0fdf4;
+  color: #166534;
+}
+
+.drive-nav-pill:disabled {
+  opacity: 0.7;
+  cursor: wait;
+}
+
+.drive-sync-panel {
+  background: linear-gradient(135deg, #fdf6fe 0%, #f8fafc 100%);
+  border: 1px solid var(--accent-border);
+  border-radius: var(--radius-sm);
+  padding: 13px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.drive-sync-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.drive-sync-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ink-primary);
+}
+
+.drive-sync-title svg {
+  color: var(--accent);
+}
+
+.drive-sync-time {
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-muted);
+}
+
+.drive-sync-desc {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ink-secondary);
+}
+
+.drive-sync-desc code {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  background: #ffffff;
+  border: 1px solid var(--border-hairline);
+  padding: 1px 4px;
+  border-radius: 4px;
+}
+
+.drive-sync-buttons {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.mobile-link-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 9px 11px;
+  border-radius: 6px;
+  background: #ffffff;
+  border: 1px dashed var(--accent-border);
+}
+
+.mobile-link-info {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--ink-secondary);
+  flex: 1;
+  min-width: 200px;
+}
+
+.mobile-link-info svg {
+  color: var(--accent);
+  margin-top: 2px;
+  flex-shrink: 0;
+}
+
+@media (max-width: 900px) {
+  .top-nav-right {
+    justify-content: space-between;
+    width: 100%;
+  }
+}
+
 @keyframes spin {
   to {
     transform: rotate(360deg);

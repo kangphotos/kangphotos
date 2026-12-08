@@ -33,6 +33,15 @@ export interface GoogleCalendarSettings {
   sendUpdates: 'all' | 'externalOnly' | 'none'
   reminderMinutes: number
   includeCustomerEmail: boolean
+  autoSyncDrive: boolean
+}
+
+export interface LocalSyncMeta {
+  hasUserEdited: boolean
+  settingsUpdatedAt: string
+  deletedVoucherIds: Record<string, string>
+  lastDriveSyncAt: string | null
+  driveFileId: string | null
 }
 
 export interface ShootSession {
