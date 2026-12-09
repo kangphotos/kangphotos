@@ -159,4 +159,10 @@ export interface StudioSettings {
   googleCalendar: GoogleCalendarSettings
 }
 
-export type AppTab = 'editor' | 'vouchers' | 'schedule' | 'payroll' | 'settings'
+export type AppTab =
+  | 'home'
+  | 'editor'
+  | 'vouchers'
+  | 'schedule'
+  | 'payroll'
+  | 'settings'

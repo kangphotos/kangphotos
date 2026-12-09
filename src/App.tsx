@@ -4,12 +4,14 @@ import {
   Cloud,
   CloudCheck,
   FileSpreadsheet,
+  Home,
   PenSquare,
   RefreshCw,
   Settings,
   Wallet,
 } from 'lucide-react'
 import { CalendarSyncModal } from './components/CalendarSyncModal'
+import { HomeDashboard } from './components/HomeDashboard'
 import { PayrollProfitView } from './components/PayrollProfitView'
 import { ShootCalendar } from './components/ShootCalendar'
 import { SmartImportModal } from './components/SmartImportModal'
@@ -54,11 +56,12 @@ const NAV_TABS: Array<{
   label: string
   icon: typeof PenSquare
 }> = [
-  { id: 'editor', label: 'Tạo & Sửa Phiếu', icon: PenSquare },
-  { id: 'vouchers', label: 'Danh sách Phiếu', icon: FileSpreadsheet },
-  { id: 'schedule', label: 'Lịch Chụp', icon: CalendarDays },
-  { id: 'payroll', label: 'Chấm công & Lợi nhuận', icon: Wallet },
-  { id: 'settings', label: 'Cài đặt Studio', icon: Settings },
+  { id: 'home', label: 'Trang chủ', icon: Home },
+  { id: 'editor', label: 'Tạo phiếu', icon: PenSquare },
+  { id: 'vouchers', label: 'Danh sách', icon: FileSpreadsheet },
+  { id: 'schedule', label: 'Lịch chụp', icon: CalendarDays },
+  { id: 'payroll', label: 'Chấm công', icon: Wallet },
+  { id: 'settings', label: 'Cài đặt', icon: Settings },
 ]
 
 function formatShortTime(iso: string | null): string {
@@ -92,7 +95,7 @@ export function App() {
     loadVouchers(loadStudioSettings())
   )
   const [syncMeta, setSyncMeta] = useState<LocalSyncMeta>(() => loadSyncMeta())
-  const [activeTab, setActiveTab] = useState<AppTab>('editor')
+  const [activeTab, setActiveTab] = useState<AppTab>('home')
   const [activeVoucher, setActiveVoucher] = useState<Voucher>(() => {
     const initialSettings = loadStudioSettings()
     const initialVouchers = loadVouchers(initialSettings)
@@ -723,7 +726,7 @@ export function App() {
             <button
               type="button"
               className="brand-home-btn"
-              onClick={() => setActiveTab('editor')}
+              onClick={() => setActiveTab('home')}
             >
               <StudioLogo
                 logoDataUrl={settings.logoDataUrl}
@@ -793,6 +796,22 @@ export function App() {
         </header>
 
         <main className="app-main">
+          {activeTab === 'home' && (
+            <HomeDashboard
+              vouchers={vouchers}
+              activeVoucher={activeVoucher}
+              settings={settings}
+              syncMeta={syncMeta}
+              isDriveSyncing={isDriveSyncing}
+              onNavigate={setActiveTab}
+              onCreateNewVoucher={() => handleCreateNewVoucher()}
+              onEditVoucher={handleEditVoucher}
+              onOpenSmartImport={() => setSmartImportOpen(true)}
+              onOpenCalendarSync={(v) => setCalendarModalTargetId(v.id)}
+              onDriveSync={() => void handleDriveSync('merge')}
+            />
+          )}
+
           {activeTab === 'editor' && (
             <VoucherEditor
               voucher={activeVoucher}
