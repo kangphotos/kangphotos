@@ -525,6 +525,130 @@ export function saveStudioSettings(settings: StudioSettings): void {
   localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings))
 }
 
+function toSafeArray<T>(val: unknown): T[] {
+  if (Array.isArray(val)) return val.filter((x): x is T => x != null)
+  if (val && typeof val === 'object') {
+    return Object.values(val as Record<string, T>).filter(
+      (x): x is T => x != null
+    )
+  }
+  return []
+}
+
+const VALID_VOUCHER_STATUSES = new Set([
+  'pending',
+  'deposited',
+  'shot',
+  'completed',
+  'cancelled',
+])
+
+export function sanitizeVoucher(raw: unknown): Voucher | null {
+  if (!raw || typeof raw !== 'object') return null
+  const v = raw as Partial<Voucher>
+  const nowIso = new Date().toISOString()
+  const today = getTodayISO()
+
+  const sessions = toSafeArray<Voucher['sessions'][number]>(v.sessions).map(
+    (s) => ({
+      ...s,
+      id: typeof s.id === 'string' && s.id ? s.id : generateId(),
+      title: typeof s.title === 'string' ? s.title : '',
+      date: typeof s.date === 'string' ? s.date : '',
+      startTime: typeof s.startTime === 'string' ? s.startTime : '',
+      endTime: typeof s.endTime === 'string' ? s.endTime : '',
+      location: typeof s.location === 'string' ? s.location : '',
+      assignedMemberIds: toSafeArray<string>(s.assignedMemberIds),
+      attendeeResponses: s.attendeeResponses
+        ? toSafeArray<
+            NonNullable<Voucher['sessions'][number]['attendeeResponses']>[number]
+          >(s.attendeeResponses)
+        : undefined,
+    })
+  )
+
+  const items = toSafeArray<Voucher['items'][number]>(v.items).map((item) => ({
+    ...item,
+    id: typeof item.id === 'string' && item.id ? item.id : generateId(),
+    description: typeof item.description === 'string' ? item.description : '',
+    quantity: Number.isFinite(Number(item.quantity)) ? Number(item.quantity) : 1,
+    unitPrice: Number.isFinite(Number(item.unitPrice))
+      ? Number(item.unitPrice)
+      : 0,
+    discount: Number.isFinite(Number(item.discount))
+      ? Number(item.discount)
+      : 0,
+  }))
+
+  const deposits: Voucher['deposits'] = toSafeArray<
+    Voucher['deposits'][number]
+  >(v.deposits).map((dep) => {
+    const method: Voucher['deposits'][number]['method'] =
+      dep.method === 'cash' || dep.method === 'card' ? dep.method : 'transfer'
+    return {
+      ...dep,
+      id: typeof dep.id === 'string' && dep.id ? dep.id : generateId(),
+      label: typeof dep.label === 'string' ? dep.label : 'Đặt cọc',
+      date: typeof dep.date === 'string' ? dep.date : today,
+      amount: Number.isFinite(Number(dep.amount)) ? Number(dep.amount) : 0,
+      method,
+    }
+  })
+
+  const crewPayouts = toSafeArray<NonNullable<Voucher['crewPayouts']>[number]>(
+    v.crewPayouts
+  ).map((p) => ({
+    ...p,
+    id: typeof p.id === 'string' && p.id ? p.id : generateId(),
+    memberId: typeof p.memberId === 'string' ? p.memberId : '',
+    memberName: typeof p.memberName === 'string' ? p.memberName : '',
+    role: typeof p.role === 'string' ? p.role : '',
+    fee: Number.isFinite(Number(p.fee)) ? Number(p.fee) : 0,
+    bonus: Number.isFinite(Number(p.bonus)) ? Number(p.bonus) : 0,
+    paid: Boolean(p.paid),
+  }))
+
+  const expenses = toSafeArray<NonNullable<Voucher['expenses']>[number]>(
+    v.expenses
+  ).map((ex) => ({
+    ...ex,
+    id: typeof ex.id === 'string' && ex.id ? ex.id : generateId(),
+    category: typeof ex.category === 'string' ? ex.category : 'Khác',
+    description: typeof ex.description === 'string' ? ex.description : '',
+    amount: Number.isFinite(Number(ex.amount)) ? Number(ex.amount) : 0,
+  }))
+
+  return {
+    id: typeof v.id === 'string' && v.id ? v.id : generateId(),
+    code: typeof v.code === 'string' ? v.code : '',
+    createdAt: typeof v.createdAt === 'string' && v.createdAt ? v.createdAt : nowIso,
+    updatedAt: typeof v.updatedAt === 'string' && v.updatedAt ? v.updatedAt : nowIso,
+    issueDate: typeof v.issueDate === 'string' && v.issueDate ? v.issueDate : today,
+    status:
+      typeof v.status === 'string' && VALID_VOUCHER_STATUSES.has(v.status)
+        ? (v.status as Voucher['status'])
+        : 'pending',
+    customerName: typeof v.customerName === 'string' ? v.customerName : '',
+    customerPhone: typeof v.customerPhone === 'string' ? v.customerPhone : '',
+    customerEmail: typeof v.customerEmail === 'string' ? v.customerEmail : '',
+    sessions,
+    items,
+    serviceDetails:
+      typeof v.serviceDetails === 'string' ? v.serviceDetails : '',
+    deposits,
+    crewPayouts,
+    expenses,
+    terms: typeof v.terms === 'string' ? v.terms : '',
+    internalNote: typeof v.internalNote === 'string' ? v.internalNote : '',
+  }
+}
+
+export function sanitizeVouchers(raw: unknown): Voucher[] {
+  return toSafeArray<unknown>(raw)
+    .map((item) => sanitizeVoucher(item))
+    .filter((item): item is Voucher => item !== null)
+}
+
 export function loadVouchers(settings: StudioSettings): Voucher[] {
   try {
     const raw = localStorage.getItem(VOUCHERS_KEY)
@@ -534,8 +658,7 @@ export function loadVouchers(settings: StudioSettings): Voucher[] {
       return samples
     }
     const parsed = JSON.parse(raw)
-    if (!Array.isArray(parsed)) return []
-    return parsed as Voucher[]
+    return sanitizeVouchers(parsed)
   } catch {
     return []
   }

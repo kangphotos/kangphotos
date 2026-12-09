@@ -65,7 +65,10 @@ export function calculateTotals(
   let totalDiscount = 0
   let grandTotal = 0
 
-  for (const item of voucher.items) {
+  const items = Array.isArray(voucher?.items) ? voucher.items : []
+  const deposits = Array.isArray(voucher?.deposits) ? voucher.deposits : []
+
+  for (const item of items) {
     const qty = Math.max(0, Number.isFinite(item.quantity) ? item.quantity : 0)
     const price = Math.max(0, Number.isFinite(item.unitPrice) ? item.unitPrice : 0)
     const gross = Math.round(qty * price)
@@ -75,7 +78,7 @@ export function calculateTotals(
     grandTotal += gross - disc
   }
 
-  const totalDeposit = voucher.deposits.reduce(
+  const totalDeposit = deposits.reduce(
     (sum, dep) => sum + Math.max(0, Math.round(dep.amount || 0)),
     0
   )
@@ -173,8 +176,8 @@ export function formatFullDateVN(dateStr: string): string {
 }
 
 export function formatTimeRange(startTime: string, endTime: string): string {
-  const s = startTime.trim()
-  const e = endTime.trim()
+  const s = typeof startTime === 'string' ? startTime.trim() : ''
+  const e = typeof endTime === 'string' ? endTime.trim() : ''
   if (s && e) return `${s} – ${e}`
   return s || e || '—'
 }

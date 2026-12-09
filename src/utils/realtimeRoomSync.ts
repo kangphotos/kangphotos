@@ -5,6 +5,7 @@ import {
   type DriveSyncResult,
   mergeCloudPayloads,
 } from './googleDriveSync'
+import { sanitizeVouchers } from './storage'
 
 export type RealtimeConnectionStatus =
   | 'idle'
@@ -169,8 +170,21 @@ export async function syncWithRealtimeRoom(params: {
       throw new Error(mapFirebaseHttpError(getRes.status))
     }
     const raw = (await getRes.json()) as RealtimeRoomPayload | null
-    if (raw && typeof raw === 'object' && Array.isArray(raw.vouchers)) {
-      remotePayload = raw
+    if (
+      raw &&
+      typeof raw === 'object' &&
+      (raw.app === 'KangPhotos' ||
+        raw.vouchers !== undefined ||
+        raw.settings !== undefined)
+    ) {
+      remotePayload = {
+        ...raw,
+        vouchers: sanitizeVouchers(raw.vouchers),
+        deletedVoucherIds:
+          raw.deletedVoucherIds && typeof raw.deletedVoucherIds === 'object'
+            ? raw.deletedVoucherIds
+            : {},
+      }
     }
   }
 
@@ -186,8 +200,9 @@ export async function syncWithRealtimeRoom(params: {
       remotePayload.settings,
       params.settings
     )
+    const safePulledVouchers = sanitizeVouchers(remotePayload.vouchers)
     return {
-      vouchers: remotePayload.vouchers,
+      vouchers: safePulledVouchers,
       settings: pulledSettings,
       meta: {
         ...params.meta,
@@ -198,7 +213,7 @@ export async function syncWithRealtimeRoom(params: {
       },
       mode: 'pull',
       hadRemoteFile: true,
-      pulledCount: remotePayload.vouchers.length,
+      pulledCount: safePulledVouchers.length,
       pushedCount: 0,
       syncedAt: remotePayload.syncedAt || nowIso,
     }

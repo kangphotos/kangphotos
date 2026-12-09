@@ -58,6 +58,7 @@ import {
   loadStudioSettings,
   loadSyncMeta,
   loadVouchers,
+  sanitizeVouchers,
   saveStudioSettings,
   saveSyncMeta,
   saveVouchers,
@@ -836,10 +837,11 @@ export function App() {
             settings?: Partial<StudioSettings>
             vouchers?: Voucher[]
           }
-          if (Array.isArray(parsed.vouchers)) {
-            setVouchers(parsed.vouchers)
-            if (parsed.vouchers.length > 0) {
-              setActiveVoucher(parsed.vouchers[0])
+          if (parsed.vouchers !== undefined) {
+            const safeList = sanitizeVouchers(parsed.vouchers)
+            setVouchers(safeList)
+            if (safeList.length > 0) {
+              setActiveVoucher(safeList[0])
             }
           }
           if (parsed.settings && typeof parsed.settings === 'object') {

@@ -4,7 +4,7 @@ import {
   hasActiveGoogleSession,
   requestGoogleAccessToken,
 } from './googleCalendar'
-import { DEFAULT_STUDIO_SETTINGS } from './storage'
+import { DEFAULT_STUDIO_SETTINGS, sanitizeVouchers } from './storage'
 
 const DRIVE_SYNC_FILENAME = 'kangphotos-studio-sync.json'
 
@@ -113,16 +113,19 @@ export function mergeCloudPayloads(
     remote.settings?.googleCalendar?.clientId?.trim() ||
     ''
 
+  const safeRemoteVouchers = sanitizeVouchers(remote.vouchers)
+  const safeLocalVouchers = sanitizeVouchers(local.vouchers)
+
   // If this device is fresh/unedited (only initial sample data), adopt cloud cleanly
   if (!local.meta.hasUserEdited) {
     const adoptedSettings = hydrateSettings(remote.settings, clientId)
     return {
-      vouchers: Array.isArray(remote.vouchers) ? remote.vouchers : [],
+      vouchers: safeRemoteVouchers,
       settings: adoptedSettings,
       settingsUpdatedAt:
         remote.settingsUpdatedAt || remote.syncedAt || new Date().toISOString(),
       deletedVoucherIds: { ...(remote.deletedVoucherIds || {}) },
-      pulledCount: Array.isArray(remote.vouchers) ? remote.vouchers.length : 0,
+      pulledCount: safeRemoteVouchers.length,
       pushedCount: 0,
     }
   }
@@ -138,10 +141,10 @@ export function mergeCloudPayloads(
   }
 
   const localMap = new Map<string, Voucher>()
-  for (const v of local.vouchers) localMap.set(v.id, v)
+  for (const v of safeLocalVouchers) localMap.set(v.id, v)
 
   const remoteMap = new Map<string, Voucher>()
-  for (const v of remote.vouchers || []) remoteMap.set(v.id, v)
+  for (const v of safeRemoteVouchers) remoteMap.set(v.id, v)
 
   const allIds = new Set<string>([...localMap.keys(), ...remoteMap.keys()])
   const mergedVouchers: Voucher[] = []
