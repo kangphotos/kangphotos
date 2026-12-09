@@ -21,6 +21,7 @@ import {
   formatVND,
   getTodayISO,
 } from '../utils/format'
+import { AnnualFinanceChart } from './AnnualFinanceChart'
 
 interface PayrollProfitViewProps {
   vouchers: Voucher[]
@@ -431,6 +432,22 @@ export function PayrollProfitView({
           </span>
         </div>
       </div>
+
+      {/* Section 0: 12-Month Revenue & Profit Analytics Chart */}
+      <AnnualFinanceChart
+        vouchers={vouchers}
+        selectedYear={viewYear}
+        selectedMonth={viewMonth}
+        showAllPeriods={showAllPeriods}
+        onSelectMonth={(year, monthIndex) => {
+          setShowAllPeriods(false)
+          setViewYear(year)
+          setViewMonth(monthIndex)
+        }}
+        onChangeYear={(year) => {
+          setViewYear(year)
+        }}
+      />
 
       {/* Section A: Monthly Team Payroll Summary */}
       <section className="payroll-section">

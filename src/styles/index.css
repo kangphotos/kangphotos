@@ -3934,6 +3934,432 @@ a {
   border-color: #fecaca;
 }
 
+/* ==========================================================================
+   ANNUAL 12-MONTH REVENUE & PROFIT CHART (PAYROLL & PROFIT TAB)
+   ========================================================================== */
+
+.annual-analytics-section {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.annual-kpi-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.annual-kpi-item {
+  background: #ffffff;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-md);
+  padding: 13px 15px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.annual-kpi-item span {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ink-muted);
+}
+
+.annual-kpi-item strong {
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--ink-primary);
+  letter-spacing: -0.015em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.annual-kpi-item strong.text-paid,
+.annual-month-inspector .text-paid strong {
+  color: #15803d;
+}
+
+.annual-kpi-item strong.text-danger,
+.annual-month-inspector .text-danger strong {
+  color: #dc2626;
+}
+
+.annual-kpi-item small {
+  font-size: 11.5px;
+  color: var(--ink-muted);
+}
+
+.annual-analytics-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.85fr) minmax(270px, 1fr);
+  gap: 16px;
+  align-items: stretch;
+}
+
+.annual-chart-card,
+.annual-services-card {
+  background: #ffffff;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-md);
+  padding: 18px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.annual-chart-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.annual-chart-legend {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.chart-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+
+.chart-swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+}
+
+.chart-swatch--revenue {
+  background: var(--accent);
+}
+
+.chart-swatch--cost {
+  background: #94a3b8;
+}
+
+.chart-swatch--profit {
+  background: #16a34a;
+}
+
+.annual-month-inspector {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 5px 10px;
+  border-radius: 8px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-hairline);
+  font-size: 12px;
+  color: var(--ink-secondary);
+}
+
+.annual-month-inspector strong {
+  color: var(--ink-primary);
+}
+
+.inspector-sep {
+  color: #cbd5e1;
+}
+
+.annual-bar-chart-wrap {
+  display: flex;
+  align-items: stretch;
+  gap: 10px;
+  flex: 1;
+  min-height: 245px;
+  overflow-x: auto;
+  padding-bottom: 4px;
+}
+
+.annual-y-axis {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 20px 0 38px;
+  flex-shrink: 0;
+  min-width: 40px;
+  text-align: right;
+}
+
+.annual-y-tick {
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--ink-muted);
+  line-height: 1;
+}
+
+.annual-bars-stage {
+  position: relative;
+  flex: 1;
+  min-width: 520px;
+  display: flex;
+  flex-direction: column;
+}
+
+.annual-gridlines {
+  position: absolute;
+  inset: 20px 0 38px 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  pointer-events: none;
+}
+
+.annual-gridline {
+  width: 100%;
+  border-top: 1px dashed #e5e7eb;
+}
+
+.annual-gridline:last-child {
+  border-top-style: solid;
+  border-top-color: #d4d4d8;
+}
+
+.annual-columns-row {
+  position: relative;
+  z-index: 1;
+  flex: 1;
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 4px;
+  height: 100%;
+}
+
+.annual-month-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 0 3px 4px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease;
+  min-width: 0;
+}
+
+.annual-month-col:hover,
+.annual-month-col.is-hovered {
+  background: #fafafa;
+  border-color: var(--border-hairline);
+}
+
+.annual-month-col.is-selected {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+}
+
+.annual-col-top-val {
+  height: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+}
+
+.annual-month-col.is-selected .annual-col-top-val {
+  color: var(--accent);
+}
+
+.annual-bar-group {
+  flex: 1;
+  width: 100%;
+  min-height: 170px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 3px;
+  padding: 0 2px;
+}
+
+.annual-bar {
+  width: 9px;
+  max-width: 28%;
+  border-radius: 3px 3px 0 0;
+  transition: height 0.28s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.14s ease;
+}
+
+.annual-bar--revenue {
+  background: var(--accent);
+}
+
+.annual-bar--cost {
+  background: #94a3b8;
+}
+
+.annual-bar--profit {
+  background: #16a34a;
+}
+
+.annual-bar--loss {
+  background: #dc2626;
+}
+
+.annual-month-label {
+  margin-top: 6px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--ink-primary);
+  line-height: 1.2;
+}
+
+.annual-month-col.is-selected .annual-month-label {
+  color: var(--accent);
+}
+
+.annual-month-col.is-empty .annual-month-label {
+  color: var(--ink-muted);
+  font-weight: 500;
+}
+
+.annual-month-shows {
+  font-size: 10px;
+  color: var(--ink-muted);
+  line-height: 1.2;
+}
+
+.annual-services-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--ink-primary);
+}
+
+.annual-services-head svg {
+  color: var(--accent);
+}
+
+.annual-services-head h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.annual-services-sub {
+  margin: 4px 0 14px;
+  font-size: 12px;
+  color: var(--ink-muted);
+}
+
+.annual-services-empty {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 24px 12px;
+  font-size: 12.5px;
+  color: var(--ink-muted);
+  border: 1px dashed var(--border-hairline);
+  border-radius: var(--radius-sm);
+}
+
+.annual-services-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.annual-service-row {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.annual-service-meta {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12.5px;
+}
+
+.annual-service-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-weight: 600;
+  color: var(--ink-primary);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.annual-service-rank {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-hairline);
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--ink-secondary);
+  flex-shrink: 0;
+}
+
+.annual-service-track {
+  width: 100%;
+  height: 7px;
+  border-radius: 999px;
+  background: #f1f5f9;
+  overflow: hidden;
+}
+
+.annual-service-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--accent) 0%, #c026d3 100%);
+  transition: width 0.25s ease;
+}
+
+.annual-service-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--ink-muted);
+}
+
+@media (max-width: 1080px) {
+  .annual-analytics-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 760px) {
+  .annual-kpi-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .annual-chart-card,
+  .annual-services-card {
+    padding: 14px;
+  }
+}
+
 @keyframes spin {
   to {
     transform: rotate(360deg);
