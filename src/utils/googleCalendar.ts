@@ -250,22 +250,6 @@ export function buildEventDescription(
     lines.push(`Địa điểm: ${session.location.trim()}`)
   }
 
-  if (voucher.items.length > 0 || voucher.serviceDetails.trim()) {
-    lines.push('')
-    lines.push('NỘI DUNG DỊCH VỤ:')
-    for (const item of voucher.items) {
-      lines.push(`• ${item.description || 'Dịch vụ'} (SL: ${item.quantity})`)
-    }
-    if (voucher.serviceDetails.trim()) {
-      for (const detail of voucher.serviceDetails
-        .split('\n')
-        .map((l) => l.trim())
-        .filter(Boolean)) {
-        lines.push(`  - ${detail}`)
-      }
-    }
-  }
-
   if (assigned.length > 0 || extras.length > 0) {
     lines.push('')
     lines.push('EKIP PHỤ TRÁCH:')
@@ -464,11 +448,6 @@ function buildSchedulePlainBody(
     )
     bodyLines.push(`  Link Google Lịch: ${calLink}`)
   })
-
-  if (voucher.serviceDetails.trim()) {
-    bodyLines.push('', 'Nội dung dịch vụ:')
-    bodyLines.push(voucher.serviceDetails.trim())
-  }
 
   if (voucher.internalNote.trim()) {
     bodyLines.push('', `Ghi chú nội bộ: ${voucher.internalNote.trim()}`)
@@ -1026,13 +1005,6 @@ function buildStyledScheduleHtml(
     })
     .join('')
 
-  const detailsHtml = voucher.serviceDetails.trim()
-    ? `<div style="margin-top:16px;padding:12px 14px;background:#fafafa;border:1px solid #e4e4e7;border-radius:8px;">
-        <div style="font-size:11px;font-weight:700;letter-spacing:0.1em;color:#71717a;text-transform:uppercase;margin-bottom:6px;">NỘI DUNG DỊCH VỤ</div>
-        <div style="font-size:13px;color:#27272a;line-height:1.6;white-space:pre-line;">${escapeHtml(voucher.serviceDetails.trim())}</div>
-      </div>`
-    : ''
-
   const noteHtml = voucher.internalNote.trim()
     ? `<div style="margin-top:12px;padding:12px 14px;background:#fdf6fe;border:1px solid #e5b7e7;border-radius:8px;">
         <div style="font-size:11px;font-weight:700;letter-spacing:0.1em;color:${accent};text-transform:uppercase;margin-bottom:4px;">GHI CHÚ EKIP</div>
@@ -1059,7 +1031,6 @@ function buildStyledScheduleHtml(
       <table style="width:100%;border-collapse:collapse;border:1px solid #e4e4e7;border-radius:8px;overflow:hidden;">
         ${sessionRowsHtml}
       </table>
-      ${detailsHtml}
       ${noteHtml}
       <p style="margin:18px 0 0;font-size:12px;color:#71717a;">
         Tệp lịch <code>.ics</code> đã được đính kèm sẵn trong email này. Mã phiếu: ${escapeHtml(voucher.code)}.

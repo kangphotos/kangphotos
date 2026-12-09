@@ -720,7 +720,7 @@ export function VoucherEditor({
 
           <div className="details-editor-block">
             <label className="field">
-              <span>Nội dung dịch vụ (mỗi dòng 1 ý, hiển thị mục NỘI DUNG DỊCH VỤ)</span>
+              <span>Nội dung dịch vụ (chỉ hiển thị trên phiếu khách hàng, không gửi team / Google Lịch)</span>
               <textarea
                 id="input-service-details"
                 rows={3}
