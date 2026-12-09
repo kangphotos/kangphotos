@@ -41,7 +41,13 @@ self.addEventListener('install', (event) => {
   event.waitUntil(
     caches
       .open(APP_CACHE)
-      .then((cache) => cache.addAll(PRECACHE_URLS))
+      .then((cache) =>
+        Promise.all(
+          PRECACHE_URLS.map((url) =>
+            cache.add(new Request(url, { cache: 'reload' }))
+          )
+        )
+      )
       .then(() => self.skipWaiting())
   );
 });
@@ -76,14 +82,14 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(request.url);
 
-  // Never cache Google OAuth, Calendar, Gmail, or Drive API traffic
+  // Never cache Google OAuth, Calendar, Gmail, Drive, or Firebase RTDB API traffic
   if (
-    url.hostname.endsWith('googleapis.com') &&
-    url.hostname !== 'fonts.googleapis.com'
+    (url.hostname.endsWith('googleapis.com') &&
+      url.hostname !== 'fonts.googleapis.com') ||
+    url.hostname === 'accounts.google.com' ||
+    url.hostname.endsWith('firebasedatabase.app') ||
+    url.hostname.endsWith('firebaseio.com')
   ) {
-    return;
-  }
-  if (url.hostname === 'accounts.google.com') {
     return;
   }
 
@@ -112,10 +118,10 @@ self.addEventListener('fetch', (event) => {
   // Only handle same-origin app requests below
   if (url.origin !== self.location.origin) return;
 
-  // HTML page navigations: network-first, fallback to cached index.html offline
+  // HTML page navigations: always revalidate with network (bypass GitHub Pages 10-min HTTP cache), fallback to cached index.html offline
   if (request.mode === 'navigate') {
     event.respondWith(
-      fetch(request)
+      fetch(new Request('./index.html', { cache: 'no-cache' }))
         .then((response) => {
           if (response && response.ok) {
             const copy = response.clone();

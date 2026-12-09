@@ -90,28 +90,44 @@ export function buildRealtimeMobileLink(settings: StudioSettings): string {
 }
 
 export function preserveLocalRoomCredentials(
-  target: StudioSettings,
+  target: Partial<StudioSettings> | undefined,
   local: StudioSettings
 ): StudioSettings {
-  return {
-    ...target,
+  const mergedBase: StudioSettings = {
+    ...local,
+    ...(target || {}),
+    servicePresets:
+      Array.isArray(target?.servicePresets) && target.servicePresets.length > 0
+        ? target.servicePresets
+        : local.servicePresets,
+    quickDetailSnippets:
+      Array.isArray(target?.quickDetailSnippets) &&
+      target.quickDetailSnippets.length > 0
+        ? target.quickDetailSnippets
+        : local.quickDetailSnippets,
+    teamMembers: Array.isArray(target?.teamMembers)
+      ? target.teamMembers
+      : local.teamMembers,
     realtimeRoom: {
-      ...target.realtimeRoom,
+      ...local.realtimeRoom,
+      ...(target?.realtimeRoom || {}),
       databaseUrl:
         local.realtimeRoom.databaseUrl.trim() ||
-        target.realtimeRoom.databaseUrl.trim(),
+        (target?.realtimeRoom?.databaseUrl || '').trim(),
       roomCode:
         local.realtimeRoom.roomCode.trim() ||
-        target.realtimeRoom.roomCode.trim(),
+        (target?.realtimeRoom?.roomCode || '').trim(),
       autoSync: local.realtimeRoom.autoSync,
     },
     googleCalendar: {
-      ...target.googleCalendar,
+      ...local.googleCalendar,
+      ...(target?.googleCalendar || {}),
       clientId:
         local.googleCalendar.clientId.trim() ||
-        target.googleCalendar.clientId.trim(),
+        (target?.googleCalendar?.clientId || '').trim(),
     },
   }
+  return mergedBase
 }
 
 function mapFirebaseHttpError(status: number): string {

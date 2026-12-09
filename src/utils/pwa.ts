@@ -42,6 +42,7 @@ export async function registerPwaServiceWorker(): Promise<boolean> {
     const swUrl = `${import.meta.env.BASE_URL}sw.js`
     const registration = await navigator.serviceWorker.register(swUrl, {
       scope: import.meta.env.BASE_URL,
+      updateViaCache: 'none',
     })
 
     // Trigger background check for fresh deployments on GitHub Pages
