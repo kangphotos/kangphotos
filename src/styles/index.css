@@ -2827,18 +2827,19 @@ a.btn {
 }
 
 .drive-nav-pill {
+  position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 6px 12px;
-  border-radius: 999px;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border-radius: 50%;
   border: 1px solid var(--border-hairline);
   background: var(--bg-subtle);
   color: var(--ink-secondary);
-  font-size: 12px;
-  font-weight: 600;
   cursor: pointer;
-  white-space: nowrap;
+  flex-shrink: 0;
   transition: all 0.15s ease;
 }
 
@@ -2860,9 +2861,31 @@ a.btn {
   color: #166534;
 }
 
+.drive-nav-pill.is-error {
+  border-color: #fecaca;
+  background: #fef2f2;
+  color: #b91c1c;
+}
+
 .drive-nav-pill:disabled {
   opacity: 0.7;
   cursor: wait;
+}
+
+.sync-icon-dot {
+  position: absolute;
+  right: 1px;
+  bottom: 1px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #16a34a;
+  border: 1.5px solid #ffffff;
+  pointer-events: none;
+}
+
+.sync-icon-dot--error {
+  background: #dc2626;
 }
 
 .drive-sync-panel {

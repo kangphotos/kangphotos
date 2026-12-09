@@ -621,7 +621,7 @@ export function StudioSettingsView({
                 )}
                 <span>
                   {realtimeStatus === 'connected'
-                    ? 'Realtime đang bật'
+                    ? 'Tự đồng bộ · 1 phút/lần'
                     : realtimeStatus === 'connecting'
                       ? 'Đang kết nối...'
                       : realtimeStatus === 'error'
@@ -632,7 +632,7 @@ export function StudioSettingsView({
             </div>
 
             <p className="section-helper-text">
-              Dùng <strong>Firebase Realtime Database</strong> miễn phí kết hợp <strong>Mã phòng Studio</strong> bí mật. <strong>Không bao giờ cần đăng nhập Gmail</strong> trên PC hay điện thoại — hễ PC vừa lưu phiếu là iPhone/Android <strong>tự cập nhật tức thì trong 1 giây</strong>!
+              Dùng <strong>Firebase Realtime Database</strong> miễn phí kết hợp <strong>Mã phòng Studio</strong> bí mật. <strong>Không cần đăng nhập Gmail</strong> trên PC hay điện thoại — dữ liệu tự đồng bộ 2 chiều <strong>mỗi 1 phút 1 lần</strong> và ngay sau khi lưu phiếu!
             </p>
 
             <div className="drive-sync-panel">
@@ -714,7 +714,7 @@ export function StudioSettingsView({
                       }
                     />
                     <span>
-                      Tự đồng bộ Realtime (PC sửa là điện thoại tự cập nhật ngay)
+                      Tự đồng bộ mỗi 1 phút &amp; ngay sau khi lưu phiếu
                     </span>
                   </label>
                 </div>

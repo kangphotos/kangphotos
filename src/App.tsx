@@ -36,7 +36,6 @@ import { generateId, generateVoucherCode, getTodayISO } from './utils/format'
 import {
   type DriveSyncMode,
   isDriveSessionActive,
-  mergeCloudPayloads,
   syncWithGoogleDrive,
 } from './utils/googleDriveSync'
 import {
@@ -45,11 +44,8 @@ import {
   registerPwaServiceWorker,
 } from './utils/pwa'
 import {
-  preserveLocalRoomCredentials,
   type RealtimeConnectionStatus,
-  type RealtimeRoomPayload,
   sanitizeRoomCode,
-  subscribeRealtimeRoom,
   syncWithRealtimeRoom,
 } from './utils/realtimeRoomSync'
 import {
@@ -79,6 +75,8 @@ const NAV_TABS: Array<{
   { id: 'payroll', label: 'Chấm công', icon: Wallet },
   { id: 'settings', label: 'Cài đặt', icon: Settings },
 ]
+
+const AUTO_SYNC_INTERVAL_MS = 60_000
 
 function formatShortTime(iso: string | null): string {
   if (!iso) return ''
@@ -168,7 +166,6 @@ export function App() {
   const autoSyncRevisionRef = useRef(0)
   const driveSyncingRef = useRef(false)
   const clientInstanceIdRef = useRef<string>(generateId())
-  const lastPushedSyncedAtRef = useRef<string | null>(null)
 
   const addToast = useCallback(
     (text: string, type: ToastMessage['type'] = 'success') => {
@@ -260,11 +257,6 @@ export function App() {
 
   const isExistingActive = vouchers.some((v) => v.id === activeVoucher.id)
 
-  const latestStateRef = useRef({ vouchers, settings, syncMeta })
-  useEffect(() => {
-    latestStateRef.current = { vouchers, settings, syncMeta }
-  }, [vouchers, settings, syncMeta])
-
   const handleDriveSync = useCallback(
     async (
       mode: DriveSyncMode = 'merge',
@@ -314,7 +306,6 @@ export function App() {
             mode,
             clientInstanceId: clientInstanceIdRef.current,
           })
-          lastPushedSyncedAtRef.current = result.syncedAt
           setRealtimeStatus('connected')
           setVouchers(result.vouchers)
           setSettings(result.settings)
@@ -437,13 +428,13 @@ export function App() {
     const timer = window.setTimeout(() => {
       if (incomingSync.roomDb) {
         addToast(
-          'Đã vào phòng đồng bộ Realtime Cloud! Đang tự động tải dữ liệu Studio...',
+          'Đã vào phòng đồng bộ Cloud! Đang tự động tải dữ liệu Studio...',
           'info'
         )
         void handleDriveSyncRef.current('merge', undefined, false, 'room')
       } else if (incomingSync.clientId) {
         addToast(
-          'Đã nhận mã Google Client ID! Bấm nút "Đồng bộ Cloud" trên thanh trên cùng để tải toàn bộ dữ liệu Studio.',
+          'Đã nhận mã Google Client ID! Bấm biểu tượng Đám mây ở góc trên để tải toàn bộ dữ liệu Studio.',
           'info'
         )
       }
@@ -451,10 +442,10 @@ export function App() {
     return () => window.clearTimeout(timer)
   }, [incomingSync, addToast])
 
-  // Live Realtime SSE subscription to Firebase Realtime Database room
+  // Periodic 1-minute auto-sync (60s) + initial load & tab-return sync
   const roomDbUrl = settings.realtimeRoom.databaseUrl.trim()
   const roomCodeClean = sanitizeRoomCode(settings.realtimeRoom.roomCode)
-  const canRealtimeSubscribe = Boolean(
+  const canRoomAutoSync = Boolean(
     isOnline &&
       settings.realtimeRoom.autoSync &&
       roomDbUrl &&
@@ -462,73 +453,33 @@ export function App() {
   )
 
   useEffect(() => {
-    if (!canRealtimeSubscribe) return
+    if (!canRoomAutoSync) return
 
-    let receivedFirstFrame = false
-    const unsubscribe = subscribeRealtimeRoom({
-      databaseUrl: roomDbUrl,
-      roomCode: roomCodeClean,
-      onStatusChange: (status) => {
-        setRealtimeStatus(status)
-      },
-      onRemotePayload: (remote: RealtimeRoomPayload | null) => {
-        const isInitialFrame = !receivedFirstFrame
-        receivedFirstFrame = true
+    const startupTimer = incomingSync.roomDb
+      ? null
+      : window.setTimeout(() => {
+          void handleDriveSyncRef.current('merge', undefined, true, 'room')
+        }, 600)
 
-        if (!remote || !Array.isArray(remote.vouchers)) return
-        if (
-          remote.pushedBy === clientInstanceIdRef.current ||
-          (remote.syncedAt && remote.syncedAt === lastPushedSyncedAtRef.current)
-        ) {
-          return
-        }
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void handleDriveSyncRef.current('merge', undefined, true, 'room')
+      }
+    }, AUTO_SYNC_INTERVAL_MS)
 
-        const current = latestStateRef.current
-        const merged = mergeCloudPayloads(
-          {
-            vouchers: current.vouchers,
-            settings: current.settings,
-            meta: current.syncMeta,
-          },
-          remote
-        )
-        const nextSettings = preserveLocalRoomCredentials(
-          merged.settings,
-          current.settings
-        )
-        const nowIso = new Date().toISOString()
-
-        setVouchers(merged.vouchers)
-        setSettings(nextSettings)
-        setSyncMeta((prev) => ({
-          ...prev,
-          hasUserEdited: true,
-          settingsUpdatedAt: merged.settingsUpdatedAt || prev.settingsUpdatedAt,
-          deletedVoucherIds: merged.deletedVoucherIds,
-          lastDriveSyncAt: nowIso,
-        }))
-        setActiveVoucher((curr) => {
-          const updated = merged.vouchers.find((v) => v.id === curr.id)
-          if (updated) return updated
-          if (!current.syncMeta.hasUserEdited && merged.vouchers.length > 0) {
-            return merged.vouchers[0]
-          }
-          return curr
-        })
-
-        if (!isInitialFrame && merged.pulledCount > 0) {
-          addToast(
-            `Đã tự động nhận ${merged.pulledCount} cập nhật mới từ thiết bị khác!`,
-            'info'
-          )
-        }
-      },
-    })
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        void handleDriveSyncRef.current('merge', undefined, true, 'room')
+      }
+    }
+    document.addEventListener('visibilitychange', onVisibilityChange)
 
     return () => {
-      unsubscribe()
+      if (startupTimer !== null) window.clearTimeout(startupTimer)
+      window.clearInterval(intervalId)
+      document.removeEventListener('visibilitychange', onVisibilityChange)
     }
-  }, [canRealtimeSubscribe, roomDbUrl, roomCodeClean, addToast])
+  }, [canRoomAutoSync, roomDbUrl, roomCodeClean, incomingSync.roomDb])
 
   // Auto-sync when returning back online after offline show work
   const wasOfflineRef = useRef(false)
@@ -539,15 +490,15 @@ export function App() {
     }
     if (!wasOfflineRef.current) return
     wasOfflineRef.current = false
-    if (canRealtimeSubscribe) {
+    if (canRoomAutoSync) {
       const timer = window.setTimeout(() => {
         void handleDriveSyncRef.current('merge', undefined, true, 'room')
       }, 1000)
       return () => window.clearTimeout(timer)
     }
-  }, [isOnline, canRealtimeSubscribe])
+  }, [isOnline, canRoomAutoSync])
 
-  // Automatic background cloud sync (debounced 1.5s for Realtime Room, 2.5s for Drive OAuth)
+  // Automatic background cloud sync (debounced 2.5s) after edits
   const [autoSyncTick, setAutoSyncTick] = useState(0)
   const scheduleAutoSync = useCallback(() => {
     markLocalDirty()
@@ -556,10 +507,10 @@ export function App() {
 
   useEffect(() => {
     if (autoSyncTick === 0 || !isOnline) return
-    if (canRealtimeSubscribe) {
+    if (canRoomAutoSync) {
       const timer = window.setTimeout(() => {
         void handleDriveSync('merge', undefined, true, 'room')
-      }, 1500)
+      }, 2500)
       return () => window.clearTimeout(timer)
     }
 
@@ -578,7 +529,7 @@ export function App() {
   }, [
     autoSyncTick,
     isOnline,
-    canRealtimeSubscribe,
+    canRoomAutoSync,
     settings.googleCalendar.autoSyncDrive,
     settings.googleCalendar.clientId,
     handleDriveSync,
@@ -1028,11 +979,24 @@ export function App() {
   const hasClientId = Boolean(settings.googleCalendar.clientId.trim())
   const hasCloudSync = hasRoomSync || hasClientId
   const driveSyncedTime = formatShortTime(syncMeta.lastDriveSyncAt)
-  const displayRealtimeStatus: RealtimeConnectionStatus = canRealtimeSubscribe
+  const displayRealtimeStatus: RealtimeConnectionStatus = canRoomAutoSync
     ? realtimeStatus === 'idle'
-      ? 'connecting'
+      ? driveSyncedTime
+        ? 'connected'
+        : 'connecting'
       : realtimeStatus
     : 'idle'
+  const topSyncLabel = isDriveSyncing
+    ? 'Đang đồng bộ dữ liệu Cloud...'
+    : hasRoomSync
+      ? displayRealtimeStatus === 'error'
+        ? 'Lỗi kết nối đồng bộ Cloud — Bấm để thử lại'
+        : `Đồng bộ tự động mỗi 1 phút${driveSyncedTime ? ` (lần cuối ${driveSyncedTime})` : ''} — Bấm để đồng bộ ngay`
+      : hasClientId
+        ? syncMeta.lastDriveSyncAt
+          ? `Đồng bộ Google Drive (lần cuối ${driveSyncedTime}) — Bấm để đồng bộ ngay`
+          : 'Bấm để đồng bộ dữ liệu PC ↔ Điện thoại qua Google Drive'
+        : 'Thiết lập đồng bộ Cloud không cần đăng nhập'
 
   return (
     <>
@@ -1081,45 +1045,29 @@ export function App() {
               <button
                 type="button"
                 id="btn-top-drive-sync"
-                className={`drive-nav-pill ${displayRealtimeStatus === 'connected' || (hasCloudSync && driveSyncedTime) ? 'is-synced' : ''} ${hasCloudSync && displayRealtimeStatus !== 'connected' && !driveSyncedTime ? 'is-ready' : ''}`}
+                className={`drive-nav-pill ${displayRealtimeStatus === 'error' ? 'is-error' : displayRealtimeStatus === 'connected' || (hasCloudSync && driveSyncedTime) ? 'is-synced' : hasCloudSync ? 'is-ready' : ''}`}
                 disabled={isDriveSyncing}
                 onClick={() => void handleDriveSync('merge')}
-                title={
-                  hasRoomSync
-                    ? displayRealtimeStatus === 'connected'
-                      ? `Realtime Cloud đang kết nối (Phòng: ${roomCodeClean}) — Bấm để đồng bộ ngay`
-                      : `Đồng bộ Mã phòng Cloud (${roomCodeClean}) — Bấm để đồng bộ ngay`
-                    : hasClientId
-                      ? syncMeta.lastDriveSyncAt
-                        ? `Đồng bộ Google Drive (lần cuối ${driveSyncedTime}) — Bấm để đồng bộ ngay`
-                        : 'Bấm để đồng bộ dữ liệu PC ↔ Điện thoại qua Google Drive'
-                      : 'Thiết lập Mã phòng Realtime Cloud (không cần đăng nhập mail)'
-                }
+                title={topSyncLabel}
+                aria-label={topSyncLabel}
               >
                 {isDriveSyncing ? (
-                  <RefreshCw size={14} className="spin-icon" />
-                ) : displayRealtimeStatus === 'connected' ? (
-                  <span className="realtime-dot" aria-hidden="true" />
-                ) : hasCloudSync && driveSyncedTime ? (
-                  <CloudCheck size={14} />
+                  <RefreshCw size={16} className="spin-icon" />
+                ) : displayRealtimeStatus === 'connected' ||
+                  (hasCloudSync && driveSyncedTime) ? (
+                  <CloudCheck size={16} />
                 ) : (
-                  <Cloud size={14} />
+                  <Cloud size={16} />
                 )}
-                <span>
-                  {isDriveSyncing
-                    ? 'Đang đồng bộ...'
-                    : hasRoomSync
-                      ? displayRealtimeStatus === 'connected'
-                        ? driveSyncedTime
-                          ? `Realtime · ${driveSyncedTime}`
-                          : 'Realtime'
-                        : driveSyncedTime
-                          ? `Cloud · ${driveSyncedTime}`
-                          : 'Đồng bộ Cloud'
-                      : hasClientId && driveSyncedTime
-                        ? `Drive · ${driveSyncedTime}`
-                        : 'Đồng bộ Cloud'}
-                </span>
+                {displayRealtimeStatus === 'connected' && !isDriveSyncing && (
+                  <span className="sync-icon-dot" aria-hidden="true" />
+                )}
+                {displayRealtimeStatus === 'error' && !isDriveSyncing && (
+                  <span
+                    className="sync-icon-dot sync-icon-dot--error"
+                    aria-hidden="true"
+                  />
+                )}
               </button>
             </div>
           </div>

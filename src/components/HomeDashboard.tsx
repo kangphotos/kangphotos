@@ -430,7 +430,7 @@ export function HomeDashboard({
                   ? 'Đang đồng bộ...'
                   : hasRoomSync
                     ? realtimeStatus === 'connected'
-                      ? 'Realtime đang bật ●'
+                      ? 'Tự đồng bộ · 1 phút/lần ●'
                       : lastSyncLabel
                         ? `Mã phòng · ${lastSyncLabel}`
                         : 'Mã phòng Cloud · Sẵn sàng'
@@ -446,7 +446,7 @@ export function HomeDashboard({
             </h3>
             <p className="home-module-desc">
               {hasRoomSync
-                ? 'Đồng bộ tức thì không cần đăng nhập mail bằng Mã phòng Cloud — PC vừa lưu phiếu là điện thoại tự cập nhật.'
+                ? 'Tự động đồng bộ 2 chiều mỗi 1 phút (không cần đăng nhập mail) bằng Mã phòng Cloud.'
                 : 'Đồng bộ tự động bằng Mã phòng Realtime Cloud (không cần đăng nhập Gmail) hoặc qua Google Drive cá nhân.'}
             </p>
             <span className="home-module-cta">

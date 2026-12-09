@@ -238,24 +238,42 @@ export async function syncWithRealtimeRoom(params: {
     params.settings
   )
 
-  const mergedPayload: RealtimeRoomPayload = {
-    app: 'KangPhotos',
-    version: 2,
-    syncedAt: nowIso,
-    pushedBy: params.clientInstanceId,
-    settingsUpdatedAt: merged.settingsUpdatedAt || nowIso,
-    settings: finalSettings,
-    vouchers: merged.vouchers,
-    deletedVoucherIds: merged.deletedVoucherIds,
-  }
+  const localSettingsTime = new Date(
+    params.meta.settingsUpdatedAt || 0
+  ).getTime()
+  const remoteSettingsTime = new Date(
+    remotePayload.settingsUpdatedAt || 0
+  ).getTime()
+  const localDeletedKeys = Object.keys(params.meta.deletedVoucherIds || {})
+  const remoteDeletedMap = remotePayload.deletedVoucherIds || {}
+  const hasNewLocalDeletion = localDeletedKeys.some(
+    (id) => !remoteDeletedMap[id]
+  )
+  const needsRemoteWrite =
+    merged.pushedCount > 0 ||
+    hasNewLocalDeletion ||
+    (params.meta.hasUserEdited && localSettingsTime > remoteSettingsTime)
 
-  const putRes = await fetch(endpoint, {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(mergedPayload),
-  })
-  if (!putRes.ok) {
-    throw new Error(mapFirebaseHttpError(putRes.status))
+  if (needsRemoteWrite) {
+    const mergedPayload: RealtimeRoomPayload = {
+      app: 'KangPhotos',
+      version: 2,
+      syncedAt: nowIso,
+      pushedBy: params.clientInstanceId,
+      settingsUpdatedAt: merged.settingsUpdatedAt || nowIso,
+      settings: finalSettings,
+      vouchers: merged.vouchers,
+      deletedVoucherIds: merged.deletedVoucherIds,
+    }
+
+    const putRes = await fetch(endpoint, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(mergedPayload),
+    })
+    if (!putRes.ok) {
+      throw new Error(mapFirebaseHttpError(putRes.status))
+    }
   }
 
   return {
@@ -271,8 +289,8 @@ export async function syncWithRealtimeRoom(params: {
     mode: 'merge',
     hadRemoteFile: true,
     pulledCount: merged.pulledCount,
-    pushedCount: merged.pushedCount,
-    syncedAt: nowIso,
+    pushedCount: needsRemoteWrite ? merged.pushedCount : 0,
+    syncedAt: needsRemoteWrite ? nowIso : remotePayload.syncedAt || nowIso,
   }
 }
 
