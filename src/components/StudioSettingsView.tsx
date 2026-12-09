@@ -621,25 +621,23 @@ export function StudioSettingsView({
                 )}
                 <span>
                   {realtimeStatus === 'connected'
-                    ? 'Tự đồng bộ · 1 phút/lần'
-                    : realtimeStatus === 'connecting'
-                      ? 'Đang kết nối...'
-                      : realtimeStatus === 'error'
-                        ? 'Lỗi kết nối'
-                        : 'Không cần đăng nhập mail'}
+                    ? 'Đã kết nối · Bấm nút để đồng bộ'
+                    : realtimeStatus === 'error'
+                      ? 'Lỗi kết nối'
+                      : 'Không cần đăng nhập mail'}
                 </span>
               </span>
             </div>
 
             <p className="section-helper-text">
-              Dùng <strong>Firebase Realtime Database</strong> miễn phí kết hợp <strong>Mã phòng Studio</strong> bí mật. <strong>Không cần đăng nhập Gmail</strong> trên PC hay điện thoại — dữ liệu tự đồng bộ 2 chiều <strong>mỗi 1 phút 1 lần</strong> và ngay sau khi lưu phiếu!
+              Dùng <strong>Firebase Realtime Database</strong> miễn phí kết hợp <strong>Mã phòng Studio</strong> bí mật. <strong>Không cần đăng nhập Gmail</strong> — chỉ đồng bộ 2 chiều khi bạn bấm biểu tượng Đám mây ở góc trên hoặc nút đồng bộ bên dưới (không tự chạy ngầm).
             </p>
 
             <div className="drive-sync-panel">
               <div className="drive-sync-panel-head">
                 <div className="drive-sync-title">
                   <Cloud size={15} />
-                  <span>Phòng đồng bộ Realtime Cloud</span>
+                  <span>Phòng đồng bộ Cloud (thủ công)</span>
                 </div>
                 <span className="drive-sync-time">
                   {formatSyncTimestamp(syncMeta.lastDriveSyncAt)}
@@ -659,66 +657,44 @@ export function StudioSettingsView({
                 />
               </label>
 
-              <div className="form-grid-2">
-                <label className="field field--compact">
-                  <span>Mã phòng Studio bí mật (tối thiểu 6 ký tự)</span>
-                  <div className="pin-input-wrap">
-                    <input
-                      id="input-room-code"
-                      type={showRoomCode ? 'text' : 'password'}
-                      value={draft.realtimeRoom.roomCode}
-                      onChange={(e) =>
-                        updateRoomField('roomCode', e.target.value)
-                      }
-                      placeholder="vd: kangphotos-2026"
-                    />
-                    <button
-                      type="button"
-                      className="icon-btn"
-                      onClick={() => setShowRoomCode((p) => !p)}
-                      title={showRoomCode ? 'Ẩn mã phòng' : 'Hiện mã phòng'}
-                      aria-label={
-                        showRoomCode ? 'Ẩn mã phòng' : 'Hiện mã phòng'
-                      }
-                    >
-                      {showRoomCode ? <EyeOff size={14} /> : <Eye size={14} />}
-                    </button>
-                    <button
-                      type="button"
-                      id="btn-generate-room-code"
-                      className="icon-btn"
-                      onClick={() => {
-                        const code = generateRandomRoomCode()
-                        updateRoomField('roomCode', code)
-                        setShowRoomCode(true)
-                        onNotify(`Đã tạo mã phòng mới: ${code}`, 'info')
-                      }}
-                      title="Tạo mã phòng ngẫu nhiên khó đoán"
-                      aria-label="Tạo mã phòng ngẫu nhiên"
-                    >
-                      <Dices size={14} />
-                    </button>
-                  </div>
-                </label>
-
-                <div
-                  className="field field--compact"
-                  style={{ justifyContent: 'flex-end' }}
-                >
-                  <label className="checkbox-row">
-                    <input
-                      type="checkbox"
-                      checked={draft.realtimeRoom.autoSync}
-                      onChange={(e) =>
-                        updateRoomField('autoSync', e.target.checked)
-                      }
-                    />
-                    <span>
-                      Tự đồng bộ mỗi 1 phút &amp; ngay sau khi lưu phiếu
-                    </span>
-                  </label>
+              <label className="field field--compact">
+                <span>Mã phòng Studio bí mật (tối thiểu 6 ký tự)</span>
+                <div className="pin-input-wrap">
+                  <input
+                    id="input-room-code"
+                    type={showRoomCode ? 'text' : 'password'}
+                    value={draft.realtimeRoom.roomCode}
+                    onChange={(e) =>
+                      updateRoomField('roomCode', e.target.value)
+                    }
+                    placeholder="vd: kangphotos-2026"
+                  />
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    onClick={() => setShowRoomCode((p) => !p)}
+                    title={showRoomCode ? 'Ẩn mã phòng' : 'Hiện mã phòng'}
+                    aria-label={showRoomCode ? 'Ẩn mã phòng' : 'Hiện mã phòng'}
+                  >
+                    {showRoomCode ? <EyeOff size={14} /> : <Eye size={14} />}
+                  </button>
+                  <button
+                    type="button"
+                    id="btn-generate-room-code"
+                    className="icon-btn"
+                    onClick={() => {
+                      const code = generateRandomRoomCode()
+                      updateRoomField('roomCode', code)
+                      setShowRoomCode(true)
+                      onNotify(`Đã tạo mã phòng mới: ${code}`, 'info')
+                    }}
+                    title="Tạo mã phòng ngẫu nhiên khó đoán"
+                    aria-label="Tạo mã phòng ngẫu nhiên"
+                  >
+                    <Dices size={14} />
+                  </button>
                 </div>
-              </div>
+              </label>
 
               <div className="drive-sync-buttons">
                 <button
@@ -901,21 +877,8 @@ export function StudioSettingsView({
                 </span>
               </div>
               <p className="drive-sync-desc">
-                Lưu an toàn vào thư mục ứng dụng riêng trên Google Drive của bạn (<code>appDataFolder</code>). Tự động gộp thông minh phiếu &amp; cài đặt mới nhất giữa PC và điện thoại.
+                Lưu an toàn vào thư mục ứng dụng riêng trên Google Drive của bạn (<code>appDataFolder</code>). Gộp thông minh phiếu &amp; cài đặt mới nhất giữa PC và điện thoại khi bạn bấm nút đồng bộ.
               </p>
-
-              <label className="checkbox-row">
-                <input
-                  type="checkbox"
-                  checked={draft.googleCalendar.autoSyncDrive}
-                  onChange={(e) =>
-                    updateGoogleField('autoSyncDrive', e.target.checked)
-                  }
-                />
-                <span>
-                  Tự động đồng bộ Google Drive sau mỗi lần lưu phiếu / cài đặt (khi đã đăng nhập Google)
-                </span>
-              </label>
 
               <div className="drive-sync-buttons">
                 <button

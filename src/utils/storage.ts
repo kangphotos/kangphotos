@@ -19,13 +19,13 @@ export const DEFAULT_GOOGLE_CALENDAR_SETTINGS: GoogleCalendarSettings = {
   sendUpdates: 'all',
   reminderMinutes: 60,
   includeCustomerEmail: false,
-  autoSyncDrive: true,
+  autoSyncDrive: false,
 }
 
 export const DEFAULT_REALTIME_ROOM_SETTINGS: RealtimeRoomSettings = {
   databaseUrl: '',
   roomCode: 'kangphotos-2026',
-  autoSync: true,
+  autoSync: false,
 }
 
 export const DEFAULT_SYNC_META: LocalSyncMeta = {

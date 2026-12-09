@@ -35,7 +35,6 @@ import { exportVoucherToPng, triggerPrintPdf } from './utils/export'
 import { generateId, generateVoucherCode, getTodayISO } from './utils/format'
 import {
   type DriveSyncMode,
-  isDriveSessionActive,
   syncWithGoogleDrive,
 } from './utils/googleDriveSync'
 import {
@@ -77,8 +76,6 @@ const NAV_TABS: Array<{
   { id: 'settings', label: 'Cài đặt', icon: Settings },
 ]
 
-const AUTO_SYNC_INTERVAL_MS = 60_000
-
 function formatShortTime(iso: string | null): string {
   if (!iso) return ''
   const d = new Date(iso)
@@ -118,7 +115,7 @@ export function App() {
         ...loaded.realtimeRoom,
         databaseUrl: fromUrl.roomDb || loaded.realtimeRoom.databaseUrl,
         roomCode: fromUrl.roomCode || loaded.realtimeRoom.roomCode,
-        autoSync: fromUrl.roomDb ? true : loaded.realtimeRoom.autoSync,
+        autoSync: false,
       },
       googleCalendar: {
         ...loaded.googleCalendar,
@@ -164,7 +161,6 @@ export function App() {
   const [toasts, setToasts] = useState<ToastMessage[]>([])
 
   const hiddenExportRef = useRef<HTMLDivElement | null>(null)
-  const autoSyncRevisionRef = useRef(0)
   const driveSyncingRef = useRef(false)
   const clientInstanceIdRef = useRef<string>(generateId())
 
@@ -251,10 +247,6 @@ export function App() {
   useEffect(() => {
     saveSyncMeta(syncMeta)
   }, [syncMeta])
-
-  const markLocalDirty = useCallback(() => {
-    autoSyncRevisionRef.current += 1
-  }, [])
 
   const isExistingActive = vouchers.some((v) => v.id === activeVoucher.id)
 
@@ -399,12 +391,7 @@ export function App() {
     [settings, vouchers, syncMeta, addToast]
   )
 
-  const handleDriveSyncRef = useRef(handleDriveSync)
-  useEffect(() => {
-    handleDriveSyncRef.current = handleDriveSync
-  }, [handleDriveSync])
-
-  // Clean ?roomdb, ?room, ?gclient query params after initial capture & auto-join incoming mobile room links
+  // Clean ?roomdb, ?room, ?gclient query params after initial capture
   useEffect(() => {
     const hasIncoming =
       Boolean(incomingSync.roomDb) ||
@@ -429,13 +416,12 @@ export function App() {
     const timer = window.setTimeout(() => {
       if (incomingSync.roomDb) {
         addToast(
-          'Đã vào phòng đồng bộ Cloud! Đang tự động tải dữ liệu Studio...',
+          'Đã nhận cấu hình phòng Cloud! Bấm biểu tượng Đám mây ở góc trên để đồng bộ dữ liệu Studio.',
           'info'
         )
-        void handleDriveSyncRef.current('merge', undefined, false, 'room')
       } else if (incomingSync.clientId) {
         addToast(
-          'Đã nhận mã Google Client ID! Bấm biểu tượng Đám mây ở góc trên để tải toàn bộ dữ liệu Studio.',
+          'Đã nhận mã Google Client ID! Bấm biểu tượng Đám mây ở góc trên để đồng bộ dữ liệu Studio.',
           'info'
         )
       }
@@ -443,98 +429,8 @@ export function App() {
     return () => window.clearTimeout(timer)
   }, [incomingSync, addToast])
 
-  // Periodic 1-minute auto-sync (60s) + initial load & tab-return sync
   const roomDbUrl = settings.realtimeRoom.databaseUrl.trim()
   const roomCodeClean = sanitizeRoomCode(settings.realtimeRoom.roomCode)
-  const canRoomAutoSync = Boolean(
-    isOnline &&
-      settings.realtimeRoom.autoSync &&
-      roomDbUrl &&
-      roomCodeClean.length >= 6
-  )
-
-  useEffect(() => {
-    if (!canRoomAutoSync) return
-
-    const startupTimer = incomingSync.roomDb
-      ? null
-      : window.setTimeout(() => {
-          void handleDriveSyncRef.current('merge', undefined, true, 'room')
-        }, 600)
-
-    const intervalId = window.setInterval(() => {
-      if (document.visibilityState === 'visible') {
-        void handleDriveSyncRef.current('merge', undefined, true, 'room')
-      }
-    }, AUTO_SYNC_INTERVAL_MS)
-
-    const onVisibilityChange = () => {
-      if (document.visibilityState === 'visible') {
-        void handleDriveSyncRef.current('merge', undefined, true, 'room')
-      }
-    }
-    document.addEventListener('visibilitychange', onVisibilityChange)
-
-    return () => {
-      if (startupTimer !== null) window.clearTimeout(startupTimer)
-      window.clearInterval(intervalId)
-      document.removeEventListener('visibilitychange', onVisibilityChange)
-    }
-  }, [canRoomAutoSync, roomDbUrl, roomCodeClean, incomingSync.roomDb])
-
-  // Auto-sync when returning back online after offline show work
-  const wasOfflineRef = useRef(false)
-  useEffect(() => {
-    if (!isOnline) {
-      wasOfflineRef.current = true
-      return
-    }
-    if (!wasOfflineRef.current) return
-    wasOfflineRef.current = false
-    if (canRoomAutoSync) {
-      const timer = window.setTimeout(() => {
-        void handleDriveSyncRef.current('merge', undefined, true, 'room')
-      }, 1000)
-      return () => window.clearTimeout(timer)
-    }
-  }, [isOnline, canRoomAutoSync])
-
-  // Automatic background cloud sync (debounced 2.5s) after edits
-  const [autoSyncTick, setAutoSyncTick] = useState(0)
-  const scheduleAutoSync = useCallback(() => {
-    markLocalDirty()
-    setAutoSyncTick((t) => t + 1)
-  }, [markLocalDirty])
-
-  useEffect(() => {
-    if (autoSyncTick === 0 || !isOnline) return
-    if (canRoomAutoSync) {
-      const timer = window.setTimeout(() => {
-        void handleDriveSync('merge', undefined, true, 'room')
-      }, 2500)
-      return () => window.clearTimeout(timer)
-    }
-
-    const clientId = settings.googleCalendar.clientId.trim()
-    if (
-      !settings.googleCalendar.autoSyncDrive ||
-      !clientId ||
-      !isDriveSessionActive(clientId)
-    ) {
-      return
-    }
-    const timer = window.setTimeout(() => {
-      void handleDriveSync('merge', undefined, true, 'drive')
-    }, 2500)
-    return () => window.clearTimeout(timer)
-  }, [
-    autoSyncTick,
-    isOnline,
-    canRoomAutoSync,
-    settings.googleCalendar.autoSyncDrive,
-    settings.googleCalendar.clientId,
-    handleDriveSync,
-  ])
 
   const handleSaveActiveVoucher = useCallback(() => {
     const nowIso = new Date().toISOString()
@@ -567,7 +463,6 @@ export function App() {
         deletedVoucherIds: nextDeleted,
       }
     })
-    scheduleAutoSync()
 
     const displayName = normalized.customerName.trim() || normalized.code
     addToast(
@@ -580,7 +475,6 @@ export function App() {
     isExistingActive,
     settings.codePrefix,
     vouchers,
-    scheduleAutoSync,
     addToast,
   ])
 
@@ -642,11 +536,10 @@ export function App() {
       setVouchers((prev) => [duplicated, ...prev])
       setActiveVoucher(duplicated)
       setSyncMeta((prev) => ({ ...prev, hasUserEdited: true }))
-      scheduleAutoSync()
       setActiveTab('editor')
       addToast(`Đã nhân bản thành phiếu ${nextCode}`)
     },
-    [settings.codePrefix, vouchers, scheduleAutoSync, addToast]
+    [settings.codePrefix, vouchers, addToast]
   )
 
   const handleDeleteVoucher = useCallback(
@@ -662,7 +555,6 @@ export function App() {
           [id]: nowIso,
         },
       }))
-      scheduleAutoSync()
 
       if (activeVoucher.id === id) {
         const remaining = vouchers.filter((v) => v.id !== id)
@@ -677,7 +569,7 @@ export function App() {
         addToast(`Đã xoá phiếu ${target.customerName || target.code}`, 'info')
       }
     },
-    [vouchers, activeVoucher.id, settings, scheduleAutoSync, addToast]
+    [vouchers, activeVoucher.id, settings, addToast]
   )
 
   const handleStatusChange = useCallback(
@@ -692,10 +584,9 @@ export function App() {
         setActiveVoucher((prev) => ({ ...prev, status, updatedAt: nowIso }))
       }
       setSyncMeta((prev) => ({ ...prev, hasUserEdited: true }))
-      scheduleAutoSync()
       addToast('Đã cập nhật trạng thái phiếu', 'info')
     },
-    [activeVoucher.id, scheduleAutoSync, addToast]
+    [activeVoucher.id, addToast]
   )
 
   const handleUpdateSessionsForVoucher = useCallback(
@@ -716,9 +607,8 @@ export function App() {
         }))
       }
       setSyncMeta((prev) => ({ ...prev, hasUserEdited: true }))
-      scheduleAutoSync()
     },
-    [activeVoucher.id, scheduleAutoSync]
+    [activeVoucher.id]
   )
 
   const handleExportEditorPng = useCallback(
@@ -800,10 +690,9 @@ export function App() {
         hasUserEdited: true,
         settingsUpdatedAt: nowIso,
       }))
-      scheduleAutoSync()
       addToast('Đã lưu cài đặt Studio')
     },
-    [scheduleAutoSync, addToast]
+    [addToast]
   )
 
   const handleExportBackup = useCallback(() => {
@@ -866,15 +755,14 @@ export function App() {
             hasUserEdited: true,
             settingsUpdatedAt: new Date().toISOString(),
           }))
-          scheduleAutoSync()
-          addToast('Đã khôi phục dữ liệu từ tệp JSON')
+              addToast('Đã khôi phục dữ liệu từ tệp JSON')
         } catch {
           addToast('Tệp JSON không hợp lệ', 'error')
         }
       }
       reader.readAsText(file)
     },
-    [scheduleAutoSync, addToast]
+    [addToast]
   )
 
   const printVoucher = exportVoucherTarget ?? activeVoucher
@@ -933,13 +821,12 @@ export function App() {
         setActiveVoucher((prev) => patchVoucher(prev))
       }
       setSyncMeta((prev) => ({ ...prev, hasUserEdited: true }))
-      scheduleAutoSync()
       addToast(
         paid ? 'Đã đánh dấu đã thanh toán công ekip' : 'Đã chuyển về chưa thanh toán',
         'info'
       )
     },
-    [activeVoucher.id, scheduleAutoSync, addToast]
+    [activeVoucher.id, addToast]
   )
 
   const handleMarkMemberPaidForPeriod = useCallback(
@@ -971,29 +858,28 @@ export function App() {
         setActiveVoucher((prev) => patchVoucher(prev))
       }
       setSyncMeta((prev) => ({ ...prev, hasUserEdited: true }))
-      scheduleAutoSync()
       addToast(`Đã đánh dấu thanh toán công cho ${entries.length} show!`)
     },
-    [activeVoucher.id, scheduleAutoSync, addToast]
+    [activeVoucher.id, addToast]
   )
 
   const hasRoomSync = Boolean(roomDbUrl && roomCodeClean.length >= 6)
   const hasClientId = Boolean(settings.googleCalendar.clientId.trim())
   const hasCloudSync = hasRoomSync || hasClientId
   const driveSyncedTime = formatShortTime(syncMeta.lastDriveSyncAt)
-  const displayRealtimeStatus: RealtimeConnectionStatus = canRoomAutoSync
-    ? realtimeStatus === 'idle'
-      ? driveSyncedTime
+  const displayRealtimeStatus: RealtimeConnectionStatus = hasRoomSync
+    ? realtimeStatus === 'error'
+      ? 'error'
+      : realtimeStatus === 'connected' || Boolean(driveSyncedTime)
         ? 'connected'
-        : 'connecting'
-      : realtimeStatus
+        : 'idle'
     : 'idle'
   const topSyncLabel = isDriveSyncing
     ? 'Đang đồng bộ dữ liệu Cloud...'
     : hasRoomSync
       ? displayRealtimeStatus === 'error'
         ? 'Lỗi kết nối đồng bộ Cloud — Bấm để thử lại'
-        : `Đồng bộ tự động mỗi 1 phút${driveSyncedTime ? ` (lần cuối ${driveSyncedTime})` : ''} — Bấm để đồng bộ ngay`
+        : `Đồng bộ Cloud${driveSyncedTime ? ` (lần cuối ${driveSyncedTime})` : ''} — Bấm để đồng bộ ngay`
       : hasClientId
         ? syncMeta.lastDriveSyncAt
           ? `Đồng bộ Google Drive (lần cuối ${driveSyncedTime}) — Bấm để đồng bộ ngay`
@@ -1079,7 +965,7 @@ export function App() {
           <div className="offline-banner" role="status">
             <WifiOff size={14} />
             <span>
-              <strong>Chế độ ngoại tuyến (Offline):</strong> Bạn vẫn xem lịch chụp, tạo/sửa phiếu, chấm công &amp; xuất PNG bình thường. Dữ liệu sẽ tự đồng bộ khi có mạng trở lại.
+              <strong>Chế độ ngoại tuyến (Offline):</strong> Bạn vẫn xem lịch chụp, tạo/sửa phiếu, chấm công &amp; xuất PNG bình thường. Bấm biểu tượng Đám mây ở góc trên để đồng bộ khi có mạng trở lại.
             </span>
           </div>
         )}

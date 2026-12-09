@@ -429,10 +429,10 @@ export function HomeDashboard({
                 {isDriveSyncing
                   ? 'Đang đồng bộ...'
                   : hasRoomSync
-                    ? realtimeStatus === 'connected'
-                      ? 'Tự đồng bộ · 1 phút/lần ●'
-                      : lastSyncLabel
-                        ? `Mã phòng · ${lastSyncLabel}`
+                    ? lastSyncLabel
+                      ? `Đã đồng bộ · ${lastSyncLabel}`
+                      : realtimeStatus === 'connected'
+                        ? 'Đã kết nối Cloud ✓'
                         : 'Mã phòng Cloud · Sẵn sàng'
                     : lastSyncLabel
                       ? `Đã đồng bộ · ${lastSyncLabel}`
@@ -442,12 +442,12 @@ export function HomeDashboard({
               </span>
             </div>
             <h3 className="home-module-title">
-              Đồng bộ Realtime PC ↔ Điện thoại
+              Đồng bộ PC ↔ Điện thoại (Cloud)
             </h3>
             <p className="home-module-desc">
               {hasRoomSync
-                ? 'Tự động đồng bộ 2 chiều mỗi 1 phút (không cần đăng nhập mail) bằng Mã phòng Cloud.'
-                : 'Đồng bộ tự động bằng Mã phòng Realtime Cloud (không cần đăng nhập Gmail) hoặc qua Google Drive cá nhân.'}
+                ? 'Đồng bộ 2 chiều qua Mã phòng Cloud khi bạn bấm nút (không chạy ngầm, không cần đăng nhập mail).'
+                : 'Đồng bộ dữ liệu bằng Mã phòng Cloud (không cần đăng nhập Gmail) hoặc Google Drive khi bạn bấm nút.'}
             </p>
             <span className="home-module-cta">
               {hasRoomSync
