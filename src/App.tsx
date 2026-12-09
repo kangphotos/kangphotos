@@ -31,6 +31,7 @@ import type {
   Voucher,
   VoucherStatus,
 } from './types/studio'
+import { syncWithCloudWebhook } from './utils/cloudWebhookSync'
 import { exportVoucherToPng, triggerPrintPdf } from './utils/export'
 import { generateId, generateVoucherCode, getTodayISO } from './utils/format'
 import {
@@ -78,23 +79,43 @@ function formatShortTime(iso: string | null): string {
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
 }
 
-function readIncomingGoogleClientId(): string {
-  if (typeof window === 'undefined') return ''
+interface IncomingSyncParams {
+  syncUrl: string
+  syncPin: string
+  clientId: string
+}
+
+function readIncomingSyncParams(): IncomingSyncParams {
+  if (typeof window === 'undefined') {
+    return { syncUrl: '', syncPin: '', clientId: '' }
+  }
   const params = new URLSearchParams(window.location.search)
-  return params.get('gclient')?.trim() || ''
+  return {
+    syncUrl: params.get('syncurl')?.trim() || '',
+    syncPin: params.get('syncpin')?.trim() || '',
+    clientId: params.get('gclient')?.trim() || '',
+  }
 }
 
 export function App() {
-  const [incomingClientId] = useState<string>(() => readIncomingGoogleClientId())
+  const [incomingSync] = useState<IncomingSyncParams>(() =>
+    readIncomingSyncParams()
+  )
   const [settings, setSettings] = useState<StudioSettings>(() => {
     const loaded = loadStudioSettings()
-    const fromUrl = readIncomingGoogleClientId()
-    if (!fromUrl) return loaded
+    const fromUrl = readIncomingSyncParams()
+    if (!fromUrl.syncUrl && !fromUrl.syncPin && !fromUrl.clientId) return loaded
     return {
       ...loaded,
+      cloudWebhook: {
+        ...loaded.cloudWebhook,
+        webhookUrl: fromUrl.syncUrl || loaded.cloudWebhook.webhookUrl,
+        pin: fromUrl.syncPin || loaded.cloudWebhook.pin,
+        autoSync: fromUrl.syncUrl ? true : loaded.cloudWebhook.autoSync,
+      },
       googleCalendar: {
         ...loaded.googleCalendar,
-        clientId: fromUrl,
+        clientId: fromUrl.clientId || loaded.googleCalendar.clientId,
       },
     }
   })
@@ -209,25 +230,6 @@ export function App() {
     }
   }, [deferredInstallPrompt])
 
-  // Clean ?gclient query param from address bar after initial capture
-  useEffect(() => {
-    if (!incomingClientId) return
-    const params = new URLSearchParams(window.location.search)
-    if (params.has('gclient')) {
-      params.delete('gclient')
-      const cleanQuery = params.toString()
-      const cleanUrl = `${window.location.pathname}${cleanQuery ? `?${cleanQuery}` : ''}${window.location.hash}`
-      window.history.replaceState({}, '', cleanUrl)
-    }
-    const timer = window.setTimeout(() => {
-      addToast(
-        'Đã nhận mã Google Client ID! Bấm nút "Đồng bộ Drive" trên thanh trên cùng để tải toàn bộ dữ liệu Studio.',
-        'info'
-      )
-    }, 150)
-    return () => window.clearTimeout(timer)
-  }, [incomingClientId, addToast])
-
   useEffect(() => {
     saveVouchers(vouchers)
   }, [vouchers])
@@ -250,17 +252,33 @@ export function App() {
     async (
       mode: DriveSyncMode = 'merge',
       settingsOverride?: StudioSettings,
-      silent = false
+      silent = false,
+      provider: 'auto' | 'webhook' | 'drive' = 'auto'
     ) => {
       if (driveSyncingRef.current) return
       const effectiveSettings = settingsOverride ?? settings
+      const webhookUrl = effectiveSettings.cloudWebhook.webhookUrl.trim()
       const clientId = effectiveSettings.googleCalendar.clientId.trim()
 
-      if (!clientId) {
+      const useWebhook =
+        provider === 'webhook' || (provider === 'auto' && Boolean(webhookUrl))
+
+      if (useWebhook && !webhookUrl) {
         if (!silent) {
           setActiveTab('settings')
           addToast(
-            'Nhập Google Client ID trong Cài đặt Studio để bật đồng bộ PC ↔ Điện thoại qua Google Drive.',
+            'Dán Link Web App Google Apps Script trong Cài đặt Studio để đồng bộ không cần đăng nhập.',
+            'info'
+          )
+        }
+        return
+      }
+
+      if (!useWebhook && !clientId) {
+        if (!silent) {
+          setActiveTab('settings')
+          addToast(
+            'Thiết lập đồng bộ không cần đăng nhập (Google Apps Script) hoặc Google Drive trong Cài đặt Studio để đồng bộ PC ↔ Điện thoại.',
             'info'
           )
         }
@@ -270,13 +288,20 @@ export function App() {
       driveSyncingRef.current = true
       setIsDriveSyncing(true)
       try {
-        const result = await syncWithGoogleDrive({
-          vouchers,
-          settings: effectiveSettings,
-          meta: syncMeta,
-          mode,
-          silentOnly: silent,
-        })
+        const result = useWebhook
+          ? await syncWithCloudWebhook({
+              vouchers,
+              settings: effectiveSettings,
+              meta: syncMeta,
+              mode,
+            })
+          : await syncWithGoogleDrive({
+              vouchers,
+              settings: effectiveSettings,
+              meta: syncMeta,
+              mode,
+              silentOnly: silent,
+            })
 
         setVouchers(result.vouchers)
         setSettings(result.settings)
@@ -295,18 +320,21 @@ export function App() {
         })
 
         if (!silent) {
+          const targetLabel = useWebhook
+            ? 'Cloud (không cần đăng nhập)'
+            : 'Google Drive'
           if (mode === 'pull') {
             addToast(
-              `Đã tải ${result.vouchers.length} phiếu & cài đặt từ Google Drive!`
+              `Đã tải ${result.vouchers.length} phiếu & cài đặt từ ${targetLabel}!`
             )
           } else if (mode === 'push') {
             addToast(
-              `Đã đẩy ${result.vouchers.length} phiếu & cài đặt lên Google Drive!`
+              `Đã đẩy ${result.vouchers.length} phiếu & cài đặt lên ${targetLabel}!`
             )
           } else {
             const summary = result.hadRemoteFile
-              ? `Đồng bộ Google Drive thành công (nhận ${result.pulledCount}, gửi ${result.pushedCount} thay đổi)!`
-              : `Đã tạo bản đồng bộ đầu tiên (${result.vouchers.length} phiếu) trên Google Drive!`
+              ? `Đồng bộ ${targetLabel} thành công (nhận ${result.pulledCount}, gửi ${result.pushedCount} thay đổi)!`
+              : `Đã tạo bản đồng bộ đầu tiên (${result.vouchers.length} phiếu) trên ${targetLabel}!`
             addToast(summary)
           }
         }
@@ -315,7 +343,7 @@ export function App() {
           const msg =
             err instanceof Error
               ? err.message
-              : 'Không thể đồng bộ Google Drive.'
+              : 'Không thể đồng bộ dữ liệu đám mây.'
           addToast(msg, 'error')
         }
       } finally {
@@ -326,7 +354,89 @@ export function App() {
     [settings, vouchers, syncMeta, addToast]
   )
 
-  // Automatic background Google Drive sync (debounced 2.5s) when signed in & autoSyncDrive enabled
+  const handleDriveSyncRef = useRef(handleDriveSync)
+  useEffect(() => {
+    handleDriveSyncRef.current = handleDriveSync
+  }, [handleDriveSync])
+
+  // Clean ?syncurl, ?syncpin, ?gclient query params after initial capture & auto-sync incoming mobile links
+  useEffect(() => {
+    const hasIncoming =
+      Boolean(incomingSync.syncUrl) ||
+      Boolean(incomingSync.syncPin) ||
+      Boolean(incomingSync.clientId)
+    if (!hasIncoming) return
+
+    const params = new URLSearchParams(window.location.search)
+    let dirtyUrl = false
+    for (const key of ['syncurl', 'syncpin', 'gclient']) {
+      if (params.has(key)) {
+        params.delete(key)
+        dirtyUrl = true
+      }
+    }
+    if (dirtyUrl) {
+      const cleanQuery = params.toString()
+      const cleanUrl = `${window.location.pathname}${cleanQuery ? `?${cleanQuery}` : ''}${window.location.hash}`
+      window.history.replaceState({}, '', cleanUrl)
+    }
+
+    const timer = window.setTimeout(() => {
+      if (incomingSync.syncUrl) {
+        addToast(
+          'Đã nhận cấu hình đồng bộ không cần đăng nhập! Đang tự động tải dữ liệu Studio...',
+          'info'
+        )
+        void handleDriveSyncRef.current('merge', undefined, false, 'webhook')
+      } else if (incomingSync.clientId) {
+        addToast(
+          'Đã nhận mã Google Client ID! Bấm nút "Đồng bộ Drive" trên thanh trên cùng để tải toàn bộ dữ liệu Studio.',
+          'info'
+        )
+      }
+    }, 180)
+    return () => window.clearTimeout(timer)
+  }, [incomingSync, addToast])
+
+  // Silent startup auto-sync when login-free Apps Script webhook is already configured
+  const initialWebhookUrlRef = useRef(settings.cloudWebhook.webhookUrl.trim())
+  const initialWebhookAutoRef = useRef(settings.cloudWebhook.autoSync)
+  useEffect(() => {
+    if (incomingSync.syncUrl) return
+    if (!initialWebhookUrlRef.current || !initialWebhookAutoRef.current) return
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return
+
+    const timer = window.setTimeout(() => {
+      void handleDriveSyncRef.current('merge', undefined, true, 'webhook')
+    }, 650)
+    return () => window.clearTimeout(timer)
+  }, [incomingSync.syncUrl])
+
+  // Auto-sync when returning back online after offline show work
+  const wasOfflineRef = useRef(false)
+  useEffect(() => {
+    if (!isOnline) {
+      wasOfflineRef.current = true
+      return
+    }
+    if (!wasOfflineRef.current) return
+    wasOfflineRef.current = false
+    if (
+      settings.cloudWebhook.webhookUrl.trim() &&
+      settings.cloudWebhook.autoSync
+    ) {
+      const timer = window.setTimeout(() => {
+        void handleDriveSyncRef.current('merge', undefined, true, 'webhook')
+      }, 1200)
+      return () => window.clearTimeout(timer)
+    }
+  }, [
+    isOnline,
+    settings.cloudWebhook.webhookUrl,
+    settings.cloudWebhook.autoSync,
+  ])
+
+  // Automatic background cloud sync (debounced 2.5s) after edits
   const [autoSyncTick, setAutoSyncTick] = useState(0)
   const scheduleAutoSync = useCallback(() => {
     markLocalDirty()
@@ -334,7 +444,15 @@ export function App() {
   }, [markLocalDirty])
 
   useEffect(() => {
-    if (autoSyncTick === 0) return
+    if (autoSyncTick === 0 || !isOnline) return
+    const webhookUrl = settings.cloudWebhook.webhookUrl.trim()
+    if (webhookUrl && settings.cloudWebhook.autoSync) {
+      const timer = window.setTimeout(() => {
+        void handleDriveSync('merge', undefined, true, 'webhook')
+      }, 2500)
+      return () => window.clearTimeout(timer)
+    }
+
     const clientId = settings.googleCalendar.clientId.trim()
     if (
       !settings.googleCalendar.autoSyncDrive ||
@@ -344,11 +462,14 @@ export function App() {
       return
     }
     const timer = window.setTimeout(() => {
-      void handleDriveSync('merge', undefined, true)
+      void handleDriveSync('merge', undefined, true, 'drive')
     }, 2500)
     return () => window.clearTimeout(timer)
   }, [
     autoSyncTick,
+    isOnline,
+    settings.cloudWebhook.webhookUrl,
+    settings.cloudWebhook.autoSync,
     settings.googleCalendar.autoSyncDrive,
     settings.googleCalendar.clientId,
     handleDriveSync,
@@ -666,6 +787,11 @@ export function App() {
               ...DEFAULT_STUDIO_SETTINGS,
               ...prev,
               ...parsed.settings,
+              cloudWebhook: {
+                ...DEFAULT_STUDIO_SETTINGS.cloudWebhook,
+                ...(prev.cloudWebhook || {}),
+                ...(parsed.settings?.cloudWebhook || {}),
+              },
               googleCalendar: {
                 ...DEFAULT_STUDIO_SETTINGS.googleCalendar,
                 ...(prev.googleCalendar || {}),
@@ -789,7 +915,9 @@ export function App() {
     [activeVoucher.id, scheduleAutoSync, addToast]
   )
 
+  const hasWebhookSync = Boolean(settings.cloudWebhook.webhookUrl.trim())
   const hasClientId = Boolean(settings.googleCalendar.clientId.trim())
+  const hasCloudSync = hasWebhookSync || hasClientId
   const driveSyncedTime = formatShortTime(syncMeta.lastDriveSyncAt)
 
   return (
@@ -839,20 +967,24 @@ export function App() {
               <button
                 type="button"
                 id="btn-top-drive-sync"
-                className={`drive-nav-pill ${hasClientId && driveSyncedTime ? 'is-synced' : ''} ${hasClientId && !driveSyncedTime ? 'is-ready' : ''}`}
+                className={`drive-nav-pill ${hasCloudSync && driveSyncedTime ? 'is-synced' : ''} ${hasCloudSync && !driveSyncedTime ? 'is-ready' : ''}`}
                 disabled={isDriveSyncing}
                 onClick={() => void handleDriveSync('merge')}
                 title={
-                  hasClientId
+                  hasWebhookSync
                     ? syncMeta.lastDriveSyncAt
-                      ? `Đồng bộ Google Drive (lần cuối ${driveSyncedTime}) — Bấm để đồng bộ ngay`
-                      : 'Bấm để đồng bộ dữ liệu PC ↔ Điện thoại qua Google Drive'
-                    : 'Cấu hình Google Drive để đồng bộ dữ liệu giữa PC và điện thoại'
+                      ? `Đồng bộ không cần đăng nhập (lần cuối ${driveSyncedTime}) — Bấm để đồng bộ ngay`
+                      : 'Đồng bộ PC ↔ Điện thoại không cần đăng nhập — Bấm để đồng bộ ngay'
+                    : hasClientId
+                      ? syncMeta.lastDriveSyncAt
+                        ? `Đồng bộ Google Drive (lần cuối ${driveSyncedTime}) — Bấm để đồng bộ ngay`
+                        : 'Bấm để đồng bộ dữ liệu PC ↔ Điện thoại qua Google Drive'
+                      : 'Thiết lập đồng bộ PC ↔ Điện thoại (hỗ trợ không cần đăng nhập mail)'
                 }
               >
                 {isDriveSyncing ? (
                   <RefreshCw size={14} className="spin-icon" />
-                ) : hasClientId && driveSyncedTime ? (
+                ) : hasCloudSync && driveSyncedTime ? (
                   <CloudCheck size={14} />
                 ) : (
                   <Cloud size={14} />
@@ -860,9 +992,13 @@ export function App() {
                 <span>
                   {isDriveSyncing
                     ? 'Đang đồng bộ...'
-                    : hasClientId && driveSyncedTime
-                      ? `Drive · ${driveSyncedTime}`
-                      : 'Đồng bộ Drive'}
+                    : hasWebhookSync
+                      ? driveSyncedTime
+                        ? `Cloud · ${driveSyncedTime}`
+                        : 'Đồng bộ Cloud'
+                      : hasClientId && driveSyncedTime
+                        ? `Drive · ${driveSyncedTime}`
+                        : 'Đồng bộ Cloud'}
                 </span>
               </button>
             </div>
@@ -873,7 +1009,7 @@ export function App() {
           <div className="offline-banner" role="status">
             <WifiOff size={14} />
             <span>
-              <strong>Chế độ ngoại tuyến (Offline):</strong> Bạn vẫn xem lịch chụp, tạo/sửa phiếu, chấm công &amp; xuất PNG bình thường. Dữ liệu sẽ đồng bộ Google Drive khi có mạng trở lại.
+              <strong>Chế độ ngoại tuyến (Offline):</strong> Bạn vẫn xem lịch chụp, tạo/sửa phiếu, chấm công &amp; xuất PNG bình thường. Dữ liệu sẽ tự đồng bộ khi có mạng trở lại.
             </span>
           </div>
         )}
@@ -956,13 +1092,13 @@ export function App() {
 
           {activeTab === 'settings' && (
             <StudioSettingsView
-              key={`${settings.googleCalendar.clientId}:${syncMeta.lastDriveSyncAt || ''}`}
+              key={`${settings.cloudWebhook.webhookUrl}:${settings.cloudWebhook.pin}:${settings.googleCalendar.clientId}:${syncMeta.lastDriveSyncAt || ''}`}
               settings={settings}
               syncMeta={syncMeta}
               isDriveSyncing={isDriveSyncing}
               onSave={handleSaveSettings}
-              onDriveSync={(mode, override) =>
-                void handleDriveSync(mode, override, false)
+              onDriveSync={(mode, override, provider) =>
+                void handleDriveSync(mode, override, false, provider)
               }
               onNotify={addToast}
             />

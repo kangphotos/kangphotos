@@ -1,4 +1,5 @@
 import type {
+  CloudWebhookSettings,
   GoogleCalendarSettings,
   LocalSyncMeta,
   ServicePreset,
@@ -19,6 +20,12 @@ export const DEFAULT_GOOGLE_CALENDAR_SETTINGS: GoogleCalendarSettings = {
   reminderMinutes: 60,
   includeCustomerEmail: false,
   autoSyncDrive: true,
+}
+
+export const DEFAULT_CLOUD_WEBHOOK_SETTINGS: CloudWebhookSettings = {
+  webhookUrl: '',
+  pin: 'kangphotos2026',
+  autoSync: true,
 }
 
 export const DEFAULT_SYNC_META: LocalSyncMeta = {
@@ -147,6 +154,7 @@ export const DEFAULT_STUDIO_SETTINGS: StudioSettings = {
   quickDetailSnippets: DEFAULT_QUICK_DETAIL_SNIPPETS,
   teamMembers: DEFAULT_TEAM_MEMBERS,
   googleCalendar: DEFAULT_GOOGLE_CALENDAR_SETTINGS,
+  cloudWebhook: DEFAULT_CLOUD_WEBHOOK_SETTINGS,
 }
 
 export function createSampleVouchers(settings: StudioSettings): Voucher[] {
@@ -502,6 +510,10 @@ export function loadStudioSettings(): StudioSettings {
       googleCalendar: {
         ...DEFAULT_GOOGLE_CALENDAR_SETTINGS,
         ...(parsed.googleCalendar || {}),
+      },
+      cloudWebhook: {
+        ...DEFAULT_CLOUD_WEBHOOK_SETTINGS,
+        ...(parsed.cloudWebhook || {}),
       },
     }
   } catch {

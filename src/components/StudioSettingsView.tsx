@@ -8,7 +8,10 @@ import {
   Cloud,
   CloudDownload,
   CloudUpload,
+  Code2,
   Copy,
+  Eye,
+  EyeOff,
   FileText,
   Layers,
   LogOut,
@@ -21,14 +24,20 @@ import {
   Trash2,
   Upload,
   Users,
+  Zap,
 } from 'lucide-react'
 import type {
+  CloudWebhookSettings,
   GoogleCalendarSettings,
   LocalSyncMeta,
   ServicePreset,
   StudioSettings,
   TeamMember,
 } from '../types/studio'
+import {
+  buildNoLoginMobileLink,
+  generateAppsScriptCode,
+} from '../utils/cloudWebhookSync'
 import { formatVND, generateId } from '../utils/format'
 import {
   hasActiveGoogleSession,
@@ -47,7 +56,11 @@ interface StudioSettingsViewProps {
   syncMeta: LocalSyncMeta
   isDriveSyncing: boolean
   onSave: (next: StudioSettings) => void
-  onDriveSync: (mode: DriveSyncMode, settingsOverride?: StudioSettings) => void
+  onDriveSync: (
+    mode: DriveSyncMode,
+    settingsOverride?: StudioSettings,
+    provider?: 'auto' | 'webhook' | 'drive'
+  ) => void
   onNotify: (text: string, type?: 'success' | 'info' | 'error') => void
 }
 
@@ -69,6 +82,8 @@ export function StudioSettingsView({
 }: StudioSettingsViewProps) {
   const [draft, setDraft] = useState<StudioSettings>(settings)
   const [showGcalGuide, setShowGcalGuide] = useState(false)
+  const [showAppsScriptGuide, setShowAppsScriptGuide] = useState(false)
+  const [showPin, setShowPin] = useState(false)
   const [isTestingGoogle, setIsTestingGoogle] = useState(false)
   const [googleConnected, setGoogleConnected] = useState(() =>
     hasActiveGoogleSession(settings.googleCalendar.clientId)
@@ -106,6 +121,19 @@ export function StudioSettingsView({
       ...prev,
       googleCalendar: {
         ...prev.googleCalendar,
+        [field]: value,
+      },
+    }))
+  }
+
+  const updateWebhookField = <K extends keyof CloudWebhookSettings>(
+    field: K,
+    value: CloudWebhookSettings[K]
+  ) => {
+    setDraft((prev) => ({
+      ...prev,
+      cloudWebhook: {
+        ...prev.cloudWebhook,
         [field]: value,
       },
     }))
@@ -568,7 +596,235 @@ export function StudioSettingsView({
             </div>
           </section>
 
-          {/* Google Integration: Calendar + Gmail + Drive Sync */}
+          {/* Login-Free Cloud Sync via Google Apps Script */}
+          <section className="form-section" id="section-nologin-sync">
+            <div className="form-section-head form-section-head--between">
+              <div className="form-section-head-title">
+                <Zap size={16} />
+                <h2>Đồng bộ PC ↔ Điện thoại KHÔNG cần đăng nhập</h2>
+              </div>
+              <span className="gcal-status-pill is-connected">
+                Không cần đăng nhập mail ✓
+              </span>
+            </div>
+
+            <p className="section-helper-text">
+              Dùng <strong>Google Apps Script</strong> chạy trên chính Google Drive của bạn (miễn phí 100%). Cài 1 lần duy nhất (~2 phút) — từ đó PC và App iPhone/Android <strong>tự đồng bộ 2 chiều</strong> mà không bao giờ hiện khung đăng nhập Gmail.
+            </p>
+
+            <div className="drive-sync-panel">
+              <div className="drive-sync-panel-head">
+                <div className="drive-sync-title">
+                  <Cloud size={15} />
+                  <span>Cấu hình Google Apps Script + Mã PIN</span>
+                </div>
+                <span className="drive-sync-time">
+                  {formatSyncTimestamp(syncMeta.lastDriveSyncAt)}
+                </span>
+              </div>
+
+              <label className="field field--compact">
+                <span>Link Web App Google Apps Script</span>
+                <input
+                  id="input-webhook-url"
+                  type="url"
+                  value={draft.cloudWebhook.webhookUrl}
+                  onChange={(e) =>
+                    updateWebhookField('webhookUrl', e.target.value.trim())
+                  }
+                  placeholder="https://script.google.com/macros/s/.../exec"
+                />
+              </label>
+
+              <div className="form-grid-2">
+                <label className="field field--compact">
+                  <span>Mã PIN bảo mật (khớp STUDIO_PIN trong code)</span>
+                  <div className="pin-input-wrap">
+                    <input
+                      id="input-webhook-pin"
+                      type={showPin ? 'text' : 'password'}
+                      value={draft.cloudWebhook.pin}
+                      onChange={(e) =>
+                        updateWebhookField('pin', e.target.value)
+                      }
+                      placeholder="kangphotos2026"
+                    />
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      onClick={() => setShowPin((p) => !p)}
+                      aria-label={showPin ? 'Ẩn mã PIN' : 'Hiện mã PIN'}
+                    >
+                      {showPin ? <EyeOff size={14} /> : <Eye size={14} />}
+                    </button>
+                  </div>
+                </label>
+
+                <div className="field field--compact" style={{ justifyContent: 'flex-end' }}>
+                  <label className="checkbox-row">
+                    <input
+                      type="checkbox"
+                      checked={draft.cloudWebhook.autoSync}
+                      onChange={(e) =>
+                        updateWebhookField('autoSync', e.target.checked)
+                      }
+                    />
+                    <span>
+                      Tự đồng bộ khi mở app &amp; sau mỗi lần lưu phiếu
+                    </span>
+                  </label>
+                </div>
+              </div>
+
+              <div className="drive-sync-buttons">
+                <button
+                  type="button"
+                  id="btn-webhook-merge"
+                  className="btn btn-accent btn-sm"
+                  disabled={
+                    isDriveSyncing || !draft.cloudWebhook.webhookUrl.trim()
+                  }
+                  onClick={() => {
+                    onSave(draft)
+                    onDriveSync('merge', draft, 'webhook')
+                  }}
+                >
+                  <RefreshCw
+                    size={14}
+                    className={isDriveSyncing ? 'spin-icon' : ''}
+                  />
+                  <span>
+                    {isDriveSyncing
+                      ? 'Đang đồng bộ...'
+                      : 'Đồng bộ ngay (2 chiều)'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  id="btn-webhook-pull"
+                  className="btn btn-outline btn-sm"
+                  disabled={
+                    isDriveSyncing || !draft.cloudWebhook.webhookUrl.trim()
+                  }
+                  onClick={() => {
+                    onSave(draft)
+                    onDriveSync('pull', draft, 'webhook')
+                  }}
+                >
+                  <CloudDownload size={14} />
+                  <span>Tải về máy này</span>
+                </button>
+                <button
+                  type="button"
+                  id="btn-webhook-push"
+                  className="btn btn-outline btn-sm"
+                  disabled={
+                    isDriveSyncing || !draft.cloudWebhook.webhookUrl.trim()
+                  }
+                  onClick={() => {
+                    onSave(draft)
+                    onDriveSync('push', draft, 'webhook')
+                  }}
+                >
+                  <CloudUpload size={14} />
+                  <span>Đẩy lên đám mây</span>
+                </button>
+              </div>
+
+              {draft.cloudWebhook.webhookUrl.trim() && (
+                <div className="mobile-link-box">
+                  <div className="mobile-link-info">
+                    <Smartphone size={14} />
+                    <span>
+                      <strong>Cài 1 chạm lên điện thoại:</strong> Gửi link này qua Zalo → mở trên iPhone/Android là tự đồng bộ luôn, <strong>không cần đăng nhập mail</strong>.
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    id="btn-copy-nologin-link"
+                    className="btn btn-soft btn-xs"
+                    onClick={() => copyOrigin(buildNoLoginMobileLink(draft))}
+                  >
+                    <Copy size={12} />
+                    <span>Copy link điện thoại</span>
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <div className="gcal-settings-actions">
+              <button
+                type="button"
+                id="btn-toggle-apps-script-guide"
+                className="btn btn-soft btn-sm"
+                onClick={() => setShowAppsScriptGuide((prev) => !prev)}
+              >
+                <Code2 size={14} />
+                <span>
+                  {showAppsScriptGuide
+                    ? 'Ẩn hướng dẫn & Code Apps Script'
+                    : 'Xem hướng dẫn (2 phút) & Copy Code Apps Script'}
+                </span>
+                {showAppsScriptGuide ? (
+                  <ChevronUp size={14} />
+                ) : (
+                  <ChevronDown size={14} />
+                )}
+              </button>
+            </div>
+
+            {showAppsScriptGuide && (
+              <div className="gcal-guide-box apps-script-guide">
+                <ol>
+                  <li>
+                    Mở <strong>script.google.com</strong> (trên máy tính đang đăng nhập Google của bạn) → bấm <strong>Dự án mới (New project)</strong>.
+                  </li>
+                  <li>
+                    Xoá hết nội dung mặc định trong file <code>Code.gs</code>, bấm nút <strong>Copy toàn bộ code</strong> bên dưới rồi dán vào (đã điền sẵn mã PIN <code>{draft.cloudWebhook.pin || 'kangphotos2026'}</code>).
+                  </li>
+                  <li>
+                    Bấm <strong>Triển khai (Deploy) → Tùy chọn triển khai mới (New deployment)</strong> → chọn loại <strong>Ứng dụng web (Web app)</strong>:
+                    <br />• Thực thi dưới tên (<em>Execute as</em>): <strong>Tôi (Me)</strong>
+                    <br />• Ai có quyền truy cập (<em>Who has access</em>): <strong>Bất kỳ ai (Anyone)</strong> → bấm <strong>Triển khai</strong> và cấp quyền Drive 1 lần duy nhất.
+                  </li>
+                  <li>
+                    Copy <strong>URL ứng dụng web</strong> (<code>https://script.google.com/macros/s/.../exec</code>) dán vào ô phía trên → bấm <strong>Lưu cài đặt</strong> → <strong>Đồng bộ ngay</strong>!
+                  </li>
+                </ol>
+
+                <div className="code-snippet-box">
+                  <div className="code-snippet-bar">
+                    <span>Code.gs — Google Apps Script</span>
+                    <button
+                      type="button"
+                      id="btn-copy-apps-script"
+                      className="btn btn-primary btn-xs"
+                      onClick={() => {
+                        const code = generateAppsScriptCode(
+                          draft.cloudWebhook.pin
+                        )
+                        navigator.clipboard?.writeText(code).then(
+                          () =>
+                            onNotify(
+                              'Đã sao chép toàn bộ Code Apps Script (kèm mã PIN của bạn)!'
+                            ),
+                          () => onNotify('Không thể copy tự động', 'error')
+                        )
+                      }}
+                    >
+                      <Copy size={12} />
+                      <span>Copy toàn bộ code</span>
+                    </button>
+                  </div>
+                  <pre className="code-snippet-pre">
+                    <code>{generateAppsScriptCode(draft.cloudWebhook.pin)}</code>
+                  </pre>
+                </div>
+              </div>
+            )}
+          </section>
+
+          {/* Google Integration: Calendar + Gmail + Drive OAuth (Optional) */}
           <section className="form-section" id="section-google-calendar">
             <div className="form-section-head form-section-head--between">
               <div className="form-section-head-title">
@@ -638,7 +894,7 @@ export function StudioSettingsView({
                   }
                   onClick={() => {
                     onSave(draft)
-                    onDriveSync('merge', draft)
+                    onDriveSync('merge', draft, 'drive')
                   }}
                 >
                   <RefreshCw
@@ -660,7 +916,7 @@ export function StudioSettingsView({
                   }
                   onClick={() => {
                     onSave(draft)
-                    onDriveSync('pull', draft)
+                    onDriveSync('pull', draft, 'drive')
                   }}
                   title="Tải dữ liệu từ Google Drive về máy này"
                 >
@@ -676,7 +932,7 @@ export function StudioSettingsView({
                   }
                   onClick={() => {
                     onSave(draft)
-                    onDriveSync('push', draft)
+                    onDriveSync('push', draft, 'drive')
                   }}
                   title="Đẩy dữ liệu máy này lên ghi đè Google Drive"
                 >

@@ -138,7 +138,9 @@ export function HomeDashboard({
     }
   }, [vouchers, todayISO, currentMonthPrefix])
 
+  const hasWebhookSync = Boolean(settings.cloudWebhook.webhookUrl.trim())
   const hasClientId = Boolean(settings.googleCalendar.clientId.trim())
+  const hasAnySync = hasWebhookSync || hasClientId
   const lastSyncLabel = formatSyncShort(syncMeta.lastDriveSyncAt)
   const nextCalendarVoucher =
     overview.upcomingSessions[0]?.voucher ?? activeVoucher
@@ -397,34 +399,46 @@ export function HomeDashboard({
             id="home-card-drive-sync"
             className="home-module-card home-module-card--compact"
             onClick={() =>
-              hasClientId ? onDriveSync() : onNavigate('settings')
+              hasAnySync ? onDriveSync() : onNavigate('settings')
             }
             disabled={isDriveSyncing}
           >
             <div className="home-module-top">
               <div
-                className={`home-module-icon ${lastSyncLabel ? 'home-module-icon--green' : 'home-module-icon--accent'}`}
+                className={`home-module-icon ${lastSyncLabel || hasWebhookSync ? 'home-module-icon--green' : 'home-module-icon--accent'}`}
               >
                 {lastSyncLabel ? <CloudCheck size={18} /> : <Cloud size={18} />}
               </div>
               <span
-                className={`home-module-badge ${lastSyncLabel ? 'home-module-badge--green' : ''}`}
+                className={`home-module-badge ${lastSyncLabel || hasWebhookSync ? 'home-module-badge--green' : ''}`}
               >
                 {isDriveSyncing
                   ? 'Đang đồng bộ...'
-                  : lastSyncLabel
-                    ? `Đã đồng bộ · ${lastSyncLabel}`
-                    : hasClientId
-                      ? 'Sẵn sàng đồng bộ'
-                      : 'Chưa cấu hình'}
+                  : hasWebhookSync
+                    ? lastSyncLabel
+                      ? `Không cần đăng nhập · ${lastSyncLabel}`
+                      : 'Không cần đăng nhập ✓'
+                    : lastSyncLabel
+                      ? `Đã đồng bộ · ${lastSyncLabel}`
+                      : hasClientId
+                        ? 'Sẵn sàng đồng bộ'
+                        : 'Chưa cấu hình'}
               </span>
             </div>
-            <h3 className="home-module-title">Đồng bộ PC ↔ Điện thoại (Google Drive)</h3>
+            <h3 className="home-module-title">
+              Đồng bộ PC ↔ Điện thoại {hasWebhookSync ? '(Không cần đăng nhập)' : '(Cloud / Drive)'}
+            </h3>
             <p className="home-module-desc">
-              Đồng bộ 2 chiều toàn bộ phiếu, lịch chụp, chấm công &amp; cài đặt Studio qua Google Drive cá nhân, kèm link 1 chạm cho điện thoại.
+              {hasWebhookSync
+                ? 'Tự động đồng bộ 2 chiều phiếu, lịch chụp & chấm công qua Google Apps Script + Mã PIN — không cần đăng nhập mail.'
+                : 'Đồng bộ 2 chiều toàn bộ phiếu, lịch chụp & cài đặt Studio giữa PC và điện thoại (hỗ trợ chế độ không cần đăng nhập mail).'}
             </p>
             <span className="home-module-cta">
-              {hasClientId ? 'Đồng bộ ngay với Google Drive' : 'Thiết lập đồng bộ ngay'}{' '}
+              {hasWebhookSync
+                ? 'Đồng bộ ngay (không cần đăng nhập)'
+                : hasClientId
+                  ? 'Đồng bộ ngay với Google Drive'
+                  : 'Thiết lập đồng bộ ngay'}{' '}
               <ArrowRight size={14} />
             </span>
           </button>

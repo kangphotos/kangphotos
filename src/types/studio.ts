@@ -56,6 +56,12 @@ export interface GoogleCalendarSettings {
   autoSyncDrive: boolean
 }
 
+export interface CloudWebhookSettings {
+  webhookUrl: string // Google Apps Script Web App URL (no-login sync)
+  pin: string // Secret Studio PIN checked by Apps Script
+  autoSync: boolean // Auto 2-way sync on app open & after edits
+}
+
 export interface LocalSyncMeta {
   hasUserEdited: boolean
   settingsUpdatedAt: string
@@ -157,6 +163,7 @@ export interface StudioSettings {
   quickDetailSnippets: string[]
   teamMembers: TeamMember[]
   googleCalendar: GoogleCalendarSettings
+  cloudWebhook: CloudWebhookSettings
 }
 
 export type AppTab =
