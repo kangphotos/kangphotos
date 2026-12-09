@@ -9,10 +9,12 @@ import {
   RefreshCw,
   Settings,
   Wallet,
+  WifiOff,
 } from 'lucide-react'
 import { CalendarSyncModal } from './components/CalendarSyncModal'
 import { HomeDashboard } from './components/HomeDashboard'
 import { PayrollProfitView } from './components/PayrollProfitView'
+import { PwaInstallModal } from './components/PwaInstallModal'
 import { ShootCalendar } from './components/ShootCalendar'
 import { SmartImportModal } from './components/SmartImportModal'
 import { StudioLogo } from './components/StudioLogo'
@@ -36,6 +38,11 @@ import {
   isDriveSessionActive,
   syncWithGoogleDrive,
 } from './utils/googleDriveSync'
+import {
+  type BeforeInstallPromptEvent,
+  isRunningStandalone,
+  registerPwaServiceWorker,
+} from './utils/pwa'
 import {
   applyDraftToVoucher,
   type ParsedVoucherDraft,
@@ -114,6 +121,16 @@ export function App() {
     string | null
   >(null)
   const [smartImportOpen, setSmartImportOpen] = useState(false)
+  const [pwaModalOpen, setPwaModalOpen] = useState(false)
+  const [deferredInstallPrompt, setDeferredInstallPrompt] =
+    useState<BeforeInstallPromptEvent | null>(null)
+  const [isStandalone, setIsStandalone] = useState<boolean>(() =>
+    isRunningStandalone()
+  )
+  const [isOfflineReady, setIsOfflineReady] = useState(false)
+  const [isOnline, setIsOnline] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  )
   const [toasts, setToasts] = useState<ToastMessage[]>([])
 
   const hiddenExportRef = useRef<HTMLDivElement | null>(null)
@@ -134,6 +151,63 @@ export function App() {
   const dismissToast = useCallback((id: string) => {
     setToasts((prev) => prev.filter((t) => t.id !== id))
   }, [])
+
+  // Register offline Service Worker & listen to PWA install / network events
+  useEffect(() => {
+    let active = true
+    void registerPwaServiceWorker().then((ok) => {
+      if (active && ok) setIsOfflineReady(true)
+    })
+
+    const onBeforeInstall = (e: Event) => {
+      e.preventDefault()
+      setDeferredInstallPrompt(e as BeforeInstallPromptEvent)
+    }
+    const onAppInstalled = () => {
+      setDeferredInstallPrompt(null)
+      setIsStandalone(true)
+      setPwaModalOpen(false)
+      addToast('Đã cài App KangPhotos lên màn hình chính thành công!')
+    }
+    const onOnline = () => {
+      setIsOnline(true)
+      addToast('Đã kết nối mạng trở lại!', 'info')
+    }
+    const onOffline = () => {
+      setIsOnline(false)
+      addToast(
+        'Đang ở chế độ ngoại tuyến — Bạn vẫn xem lịch, tạo phiếu & xuất PNG bình thường.',
+        'info'
+      )
+    }
+
+    window.addEventListener('beforeinstallprompt', onBeforeInstall)
+    window.addEventListener('appinstalled', onAppInstalled)
+    window.addEventListener('online', onOnline)
+    window.addEventListener('offline', onOffline)
+
+    return () => {
+      active = false
+      window.removeEventListener('beforeinstallprompt', onBeforeInstall)
+      window.removeEventListener('appinstalled', onAppInstalled)
+      window.removeEventListener('online', onOnline)
+      window.removeEventListener('offline', onOffline)
+    }
+  }, [addToast])
+
+  const handleTriggerNativeInstall = useCallback(async () => {
+    if (!deferredInstallPrompt) return
+    try {
+      await deferredInstallPrompt.prompt()
+      const choice = await deferredInstallPrompt.userChoice
+      if (choice.outcome === 'accepted') {
+        setDeferredInstallPrompt(null)
+        setPwaModalOpen(false)
+      }
+    } catch {
+      // Ignore user cancellation
+    }
+  }, [deferredInstallPrompt])
 
   // Clean ?gclient query param from address bar after initial capture
   useEffect(() => {
@@ -795,6 +869,15 @@ export function App() {
           </div>
         </header>
 
+        {!isOnline && (
+          <div className="offline-banner" role="status">
+            <WifiOff size={14} />
+            <span>
+              <strong>Chế độ ngoại tuyến (Offline):</strong> Bạn vẫn xem lịch chụp, tạo/sửa phiếu, chấm công &amp; xuất PNG bình thường. Dữ liệu sẽ đồng bộ Google Drive khi có mạng trở lại.
+            </span>
+          </div>
+        )}
+
         <main className="app-main">
           {activeTab === 'home' && (
             <HomeDashboard
@@ -803,12 +886,15 @@ export function App() {
               settings={settings}
               syncMeta={syncMeta}
               isDriveSyncing={isDriveSyncing}
+              isStandalone={isStandalone}
+              canNativeInstall={Boolean(deferredInstallPrompt)}
               onNavigate={setActiveTab}
               onCreateNewVoucher={() => handleCreateNewVoucher()}
               onEditVoucher={handleEditVoucher}
               onOpenSmartImport={() => setSmartImportOpen(true)}
               onOpenCalendarSync={(v) => setCalendarModalTargetId(v.id)}
               onDriveSync={() => void handleDriveSync('merge')}
+              onOpenPwaInstall={() => setPwaModalOpen(true)}
             />
           )}
 
@@ -883,6 +969,18 @@ export function App() {
           )}
         </main>
       </div>
+
+      {/* PWA Mobile App Install & Offline Guide Modal */}
+      {pwaModalOpen && (
+        <PwaInstallModal
+          isStandalone={isStandalone}
+          canNativeInstall={Boolean(deferredInstallPrompt)}
+          isOfflineReady={isOfflineReady}
+          isOnline={isOnline}
+          onTriggerInstall={() => void handleTriggerNativeInstall()}
+          onClose={() => setPwaModalOpen(false)}
+        />
+      )}
 
       {/* Smart Text Import Modal */}
       {smartImportOpen && (

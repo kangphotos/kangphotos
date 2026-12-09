@@ -9,6 +9,7 @@ import {
   FileSpreadsheet,
   PenSquare,
   Settings,
+  Smartphone,
   Sparkles,
   Wallet,
 } from 'lucide-react'
@@ -36,12 +37,15 @@ interface HomeDashboardProps {
   settings: StudioSettings
   syncMeta: LocalSyncMeta
   isDriveSyncing: boolean
+  isStandalone: boolean
+  canNativeInstall: boolean
   onNavigate: (tab: AppTab) => void
   onCreateNewVoucher: () => void
   onEditVoucher: (voucher: Voucher) => void
   onOpenSmartImport: () => void
   onOpenCalendarSync: (voucher: Voucher) => void
   onDriveSync: () => void
+  onOpenPwaInstall: () => void
 }
 
 function formatSyncShort(iso: string | null): string {
@@ -61,12 +65,15 @@ export function HomeDashboard({
   settings,
   syncMeta,
   isDriveSyncing,
+  isStandalone,
+  canNativeInstall,
   onNavigate,
   onCreateNewVoucher,
   onEditVoucher,
   onOpenSmartImport,
   onOpenCalendarSync,
   onDriveSync,
+  onOpenPwaInstall,
 }: HomeDashboardProps) {
   const todayISO = getTodayISO()
   const currentMonthPrefix = todayISO.slice(0, 7)
@@ -361,7 +368,7 @@ export function HomeDashboard({
           </div>
         </div>
 
-        <div className="home-cards-grid home-cards-grid--2">
+        <div className="home-cards-grid home-cards-grid--3">
           <button
             type="button"
             id="home-card-settings"
@@ -418,6 +425,42 @@ export function HomeDashboard({
             </p>
             <span className="home-module-cta">
               {hasClientId ? 'Đồng bộ ngay với Google Drive' : 'Thiết lập đồng bộ ngay'}{' '}
+              <ArrowRight size={14} />
+            </span>
+          </button>
+
+          <button
+            type="button"
+            id="home-card-pwa"
+            className="home-module-card home-module-card--compact"
+            onClick={onOpenPwaInstall}
+          >
+            <div className="home-module-top">
+              <div
+                className={`home-module-icon ${isStandalone ? 'home-module-icon--green' : 'home-module-icon--primary'}`}
+              >
+                <Smartphone size={18} />
+              </div>
+              <span
+                className={`home-module-badge ${isStandalone ? 'home-module-badge--green' : canNativeInstall ? 'home-module-badge--accent' : ''}`}
+              >
+                {isStandalone
+                  ? 'Đang chạy chế độ App ✓'
+                  : canNativeInstall
+                    ? 'Cài đặt 1 chạm'
+                    : 'iPhone & Android · Offline'}
+              </span>
+            </div>
+            <h3 className="home-module-title">Cài App điện thoại (PWA Offline)</h3>
+            <p className="home-module-desc">
+              Cài trực tiếp lên màn hình chính iPhone/Android để mở toàn màn hình và xem lịch, tạo phiếu ngay cả khi mất mạng lúc đi show.
+            </p>
+            <span className="home-module-cta">
+              {isStandalone
+                ? 'Xem trạng thái Offline'
+                : canNativeInstall
+                  ? 'Cài App KangPhotos ngay'
+                  : 'Xem hướng dẫn cài đặt'}{' '}
               <ArrowRight size={14} />
             </span>
           </button>
