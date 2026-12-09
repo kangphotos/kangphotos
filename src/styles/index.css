@@ -3810,7 +3810,7 @@ a {
   }
 }
 
-/* Login-Free Apps Script Sync Styles */
+/* Realtime Cloud Room Sync Styles */
 .pin-input-wrap {
   display: flex;
   align-items: center;
@@ -3880,6 +3880,35 @@ a {
   border: none;
   background: transparent;
   flex-shrink: 0;
+}
+
+.realtime-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #16a34a;
+  box-shadow: 0 0 0 0 rgba(22, 163, 74, 0.55);
+  animation: realtime-pulse 2s infinite;
+  flex-shrink: 0;
+}
+
+@keyframes realtime-pulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(22, 163, 74, 0.55);
+  }
+  70% {
+    box-shadow: 0 0 0 6px rgba(22, 163, 74, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(22, 163, 74, 0);
+  }
+}
+
+.gcal-status-pill.is-error {
+  background: #fef2f2;
+  color: #b91c1c;
+  border-color: #fecaca;
 }
 
 @keyframes spin {

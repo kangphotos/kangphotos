@@ -56,10 +56,10 @@ export interface GoogleCalendarSettings {
   autoSyncDrive: boolean
 }
 
-export interface CloudWebhookSettings {
-  webhookUrl: string // Google Apps Script Web App URL (no-login sync)
-  pin: string // Secret Studio PIN checked by Apps Script
-  autoSync: boolean // Auto 2-way sync on app open & after edits
+export interface RealtimeRoomSettings {
+  databaseUrl: string // Firebase Realtime Database URL (no-login realtime sync)
+  roomCode: string // Secret Studio Room Code (>= 6 chars)
+  autoSync: boolean // Live Realtime SSE + automatic push after edits
 }
 
 export interface LocalSyncMeta {
@@ -163,7 +163,7 @@ export interface StudioSettings {
   quickDetailSnippets: string[]
   teamMembers: TeamMember[]
   googleCalendar: GoogleCalendarSettings
-  cloudWebhook: CloudWebhookSettings
+  realtimeRoom: RealtimeRoomSettings
 }
 
 export type AppTab =

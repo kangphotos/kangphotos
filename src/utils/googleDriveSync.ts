@@ -78,9 +78,9 @@ function hydrateSettings(
       ...DEFAULT_STUDIO_SETTINGS.googleCalendar,
       ...(candidate?.googleCalendar || {}),
     },
-    cloudWebhook: {
-      ...DEFAULT_STUDIO_SETTINGS.cloudWebhook,
-      ...(candidate?.cloudWebhook || {}),
+    realtimeRoom: {
+      ...DEFAULT_STUDIO_SETTINGS.realtimeRoom,
+      ...(candidate?.realtimeRoom || {}),
     },
   }
   if (!merged.googleCalendar.clientId.trim() && fallbackClientId.trim()) {

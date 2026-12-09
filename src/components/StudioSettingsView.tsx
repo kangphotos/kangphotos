@@ -8,8 +8,8 @@ import {
   Cloud,
   CloudDownload,
   CloudUpload,
-  Code2,
   Copy,
+  Dices,
   Eye,
   EyeOff,
   FileText,
@@ -17,27 +17,24 @@ import {
   LogOut,
   Palette,
   Plus,
+  Radio,
   RefreshCw,
   RotateCcw,
   Save,
+  ShieldCheck,
   Smartphone,
   Trash2,
   Upload,
   Users,
-  Zap,
 } from 'lucide-react'
 import type {
-  CloudWebhookSettings,
   GoogleCalendarSettings,
   LocalSyncMeta,
+  RealtimeRoomSettings,
   ServicePreset,
   StudioSettings,
   TeamMember,
 } from '../types/studio'
-import {
-  buildNoLoginMobileLink,
-  generateAppsScriptCode,
-} from '../utils/cloudWebhookSync'
 import { formatVND, generateId } from '../utils/format'
 import {
   hasActiveGoogleSession,
@@ -48,6 +45,13 @@ import {
   buildMobileSyncLink,
   type DriveSyncMode,
 } from '../utils/googleDriveSync'
+import {
+  buildRealtimeMobileLink,
+  FIREBASE_RULES_SNIPPET,
+  generateRandomRoomCode,
+  type RealtimeConnectionStatus,
+  sanitizeRoomCode,
+} from '../utils/realtimeRoomSync'
 import { DEFAULT_STUDIO_SETTINGS } from '../utils/storage'
 import { StudioLogo } from './StudioLogo'
 
@@ -55,11 +59,12 @@ interface StudioSettingsViewProps {
   settings: StudioSettings
   syncMeta: LocalSyncMeta
   isDriveSyncing: boolean
+  realtimeStatus: RealtimeConnectionStatus
   onSave: (next: StudioSettings) => void
   onDriveSync: (
     mode: DriveSyncMode,
     settingsOverride?: StudioSettings,
-    provider?: 'auto' | 'webhook' | 'drive'
+    provider?: 'auto' | 'room' | 'drive'
   ) => void
   onNotify: (text: string, type?: 'success' | 'info' | 'error') => void
 }
@@ -76,14 +81,15 @@ export function StudioSettingsView({
   settings,
   syncMeta,
   isDriveSyncing,
+  realtimeStatus,
   onSave,
   onDriveSync,
   onNotify,
 }: StudioSettingsViewProps) {
   const [draft, setDraft] = useState<StudioSettings>(settings)
   const [showGcalGuide, setShowGcalGuide] = useState(false)
-  const [showAppsScriptGuide, setShowAppsScriptGuide] = useState(false)
-  const [showPin, setShowPin] = useState(false)
+  const [showFirebaseGuide, setShowFirebaseGuide] = useState(false)
+  const [showRoomCode, setShowRoomCode] = useState(false)
   const [isTestingGoogle, setIsTestingGoogle] = useState(false)
   const [googleConnected, setGoogleConnected] = useState(() =>
     hasActiveGoogleSession(settings.googleCalendar.clientId)
@@ -126,18 +132,22 @@ export function StudioSettingsView({
     }))
   }
 
-  const updateWebhookField = <K extends keyof CloudWebhookSettings>(
+  const updateRoomField = <K extends keyof RealtimeRoomSettings>(
     field: K,
-    value: CloudWebhookSettings[K]
+    value: RealtimeRoomSettings[K]
   ) => {
     setDraft((prev) => ({
       ...prev,
-      cloudWebhook: {
-        ...prev.cloudWebhook,
+      realtimeRoom: {
+        ...prev.realtimeRoom,
         [field]: value,
       },
     }))
   }
+
+  const roomReady =
+    Boolean(draft.realtimeRoom.databaseUrl.trim()) &&
+    sanitizeRoomCode(draft.realtimeRoom.roomCode).length >= 6
 
   const handleLogoUpload = (file: File) => {
     const reader = new FileReader()
@@ -596,27 +606,40 @@ export function StudioSettingsView({
             </div>
           </section>
 
-          {/* Login-Free Cloud Sync via Google Apps Script */}
-          <section className="form-section" id="section-nologin-sync">
+          {/* Realtime Cloud Room Sync (Firebase RTDB + Room Code, No Login) */}
+          <section className="form-section" id="section-realtime-room">
             <div className="form-section-head form-section-head--between">
               <div className="form-section-head-title">
-                <Zap size={16} />
-                <h2>Đồng bộ PC ↔ Điện thoại KHÔNG cần đăng nhập</h2>
+                <Radio size={16} />
+                <h2>Đồng bộ Realtime PC ↔ Điện thoại (Mã phòng Cloud)</h2>
               </div>
-              <span className="gcal-status-pill is-connected">
-                Không cần đăng nhập mail ✓
+              <span
+                className={`gcal-status-pill ${realtimeStatus === 'connected' ? 'is-connected' : realtimeStatus === 'error' ? 'is-error' : ''}`}
+              >
+                {realtimeStatus === 'connected' && (
+                  <span className="realtime-dot" aria-hidden="true" />
+                )}
+                <span>
+                  {realtimeStatus === 'connected'
+                    ? 'Realtime đang bật'
+                    : realtimeStatus === 'connecting'
+                      ? 'Đang kết nối...'
+                      : realtimeStatus === 'error'
+                        ? 'Lỗi kết nối'
+                        : 'Không cần đăng nhập mail'}
+                </span>
               </span>
             </div>
 
             <p className="section-helper-text">
-              Dùng <strong>Google Apps Script</strong> chạy trên chính Google Drive của bạn (miễn phí 100%). Cài 1 lần duy nhất (~2 phút) — từ đó PC và App iPhone/Android <strong>tự đồng bộ 2 chiều</strong> mà không bao giờ hiện khung đăng nhập Gmail.
+              Dùng <strong>Firebase Realtime Database</strong> miễn phí kết hợp <strong>Mã phòng Studio</strong> bí mật. <strong>Không bao giờ cần đăng nhập Gmail</strong> trên PC hay điện thoại — hễ PC vừa lưu phiếu là iPhone/Android <strong>tự cập nhật tức thì trong 1 giây</strong>!
             </p>
 
             <div className="drive-sync-panel">
               <div className="drive-sync-panel-head">
                 <div className="drive-sync-title">
                   <Cloud size={15} />
-                  <span>Cấu hình Google Apps Script + Mã PIN</span>
+                  <span>Phòng đồng bộ Realtime Cloud</span>
                 </div>
                 <span className="drive-sync-time">
                   {formatSyncTimestamp(syncMeta.lastDriveSyncAt)}
@@ -624,53 +647,74 @@ export function StudioSettingsView({
               </div>
 
               <label className="field field--compact">
-                <span>Link Web App Google Apps Script</span>
+                <span>Firebase Realtime Database URL</span>
                 <input
-                  id="input-webhook-url"
+                  id="input-room-db-url"
                   type="url"
-                  value={draft.cloudWebhook.webhookUrl}
+                  value={draft.realtimeRoom.databaseUrl}
                   onChange={(e) =>
-                    updateWebhookField('webhookUrl', e.target.value.trim())
+                    updateRoomField('databaseUrl', e.target.value.trim())
                   }
-                  placeholder="https://script.google.com/macros/s/.../exec"
+                  placeholder="https://kangphotos-sync-default-rtdb.asia-southeast1.firebasedatabase.app"
                 />
               </label>
 
               <div className="form-grid-2">
                 <label className="field field--compact">
-                  <span>Mã PIN bảo mật (khớp STUDIO_PIN trong code)</span>
+                  <span>Mã phòng Studio bí mật (tối thiểu 6 ký tự)</span>
                   <div className="pin-input-wrap">
                     <input
-                      id="input-webhook-pin"
-                      type={showPin ? 'text' : 'password'}
-                      value={draft.cloudWebhook.pin}
+                      id="input-room-code"
+                      type={showRoomCode ? 'text' : 'password'}
+                      value={draft.realtimeRoom.roomCode}
                       onChange={(e) =>
-                        updateWebhookField('pin', e.target.value)
+                        updateRoomField('roomCode', e.target.value)
                       }
-                      placeholder="kangphotos2026"
+                      placeholder="vd: kangphotos-2026"
                     />
                     <button
                       type="button"
                       className="icon-btn"
-                      onClick={() => setShowPin((p) => !p)}
-                      aria-label={showPin ? 'Ẩn mã PIN' : 'Hiện mã PIN'}
+                      onClick={() => setShowRoomCode((p) => !p)}
+                      title={showRoomCode ? 'Ẩn mã phòng' : 'Hiện mã phòng'}
+                      aria-label={
+                        showRoomCode ? 'Ẩn mã phòng' : 'Hiện mã phòng'
+                      }
                     >
-                      {showPin ? <EyeOff size={14} /> : <Eye size={14} />}
+                      {showRoomCode ? <EyeOff size={14} /> : <Eye size={14} />}
+                    </button>
+                    <button
+                      type="button"
+                      id="btn-generate-room-code"
+                      className="icon-btn"
+                      onClick={() => {
+                        const code = generateRandomRoomCode()
+                        updateRoomField('roomCode', code)
+                        setShowRoomCode(true)
+                        onNotify(`Đã tạo mã phòng mới: ${code}`, 'info')
+                      }}
+                      title="Tạo mã phòng ngẫu nhiên khó đoán"
+                      aria-label="Tạo mã phòng ngẫu nhiên"
+                    >
+                      <Dices size={14} />
                     </button>
                   </div>
                 </label>
 
-                <div className="field field--compact" style={{ justifyContent: 'flex-end' }}>
+                <div
+                  className="field field--compact"
+                  style={{ justifyContent: 'flex-end' }}
+                >
                   <label className="checkbox-row">
                     <input
                       type="checkbox"
-                      checked={draft.cloudWebhook.autoSync}
+                      checked={draft.realtimeRoom.autoSync}
                       onChange={(e) =>
-                        updateWebhookField('autoSync', e.target.checked)
+                        updateRoomField('autoSync', e.target.checked)
                       }
                     />
                     <span>
-                      Tự đồng bộ khi mở app &amp; sau mỗi lần lưu phiếu
+                      Tự đồng bộ Realtime (PC sửa là điện thoại tự cập nhật ngay)
                     </span>
                   </label>
                 </div>
@@ -679,14 +723,12 @@ export function StudioSettingsView({
               <div className="drive-sync-buttons">
                 <button
                   type="button"
-                  id="btn-webhook-merge"
+                  id="btn-room-merge"
                   className="btn btn-accent btn-sm"
-                  disabled={
-                    isDriveSyncing || !draft.cloudWebhook.webhookUrl.trim()
-                  }
+                  disabled={isDriveSyncing || !roomReady}
                   onClick={() => {
                     onSave(draft)
-                    onDriveSync('merge', draft, 'webhook')
+                    onDriveSync('merge', draft, 'room')
                   }}
                 >
                   <RefreshCw
@@ -701,52 +743,48 @@ export function StudioSettingsView({
                 </button>
                 <button
                   type="button"
-                  id="btn-webhook-pull"
+                  id="btn-room-pull"
                   className="btn btn-outline btn-sm"
-                  disabled={
-                    isDriveSyncing || !draft.cloudWebhook.webhookUrl.trim()
-                  }
+                  disabled={isDriveSyncing || !roomReady}
                   onClick={() => {
                     onSave(draft)
-                    onDriveSync('pull', draft, 'webhook')
+                    onDriveSync('pull', draft, 'room')
                   }}
                 >
                   <CloudDownload size={14} />
-                  <span>Tải về máy này</span>
+                  <span>Tải từ phòng về máy</span>
                 </button>
                 <button
                   type="button"
-                  id="btn-webhook-push"
+                  id="btn-room-push"
                   className="btn btn-outline btn-sm"
-                  disabled={
-                    isDriveSyncing || !draft.cloudWebhook.webhookUrl.trim()
-                  }
+                  disabled={isDriveSyncing || !roomReady}
                   onClick={() => {
                     onSave(draft)
-                    onDriveSync('push', draft, 'webhook')
+                    onDriveSync('push', draft, 'room')
                   }}
                 >
                   <CloudUpload size={14} />
-                  <span>Đẩy lên đám mây</span>
+                  <span>Đẩy máy này lên phòng</span>
                 </button>
               </div>
 
-              {draft.cloudWebhook.webhookUrl.trim() && (
+              {roomReady && (
                 <div className="mobile-link-box">
                   <div className="mobile-link-info">
                     <Smartphone size={14} />
                     <span>
-                      <strong>Cài 1 chạm lên điện thoại:</strong> Gửi link này qua Zalo → mở trên iPhone/Android là tự đồng bộ luôn, <strong>không cần đăng nhập mail</strong>.
+                      <strong>Kết nối 1 chạm cho điện thoại:</strong> Gửi link này qua Zalo → mở trên iPhone/Android là tự vào đúng phòng Studio &amp; đồng bộ Realtime, <strong>không cần đăng nhập mail</strong>.
                     </span>
                   </div>
                   <button
                     type="button"
-                    id="btn-copy-nologin-link"
+                    id="btn-copy-room-link"
                     className="btn btn-soft btn-xs"
-                    onClick={() => copyOrigin(buildNoLoginMobileLink(draft))}
+                    onClick={() => copyOrigin(buildRealtimeMobileLink(draft))}
                   >
                     <Copy size={12} />
-                    <span>Copy link điện thoại</span>
+                    <span>Copy link phòng</span>
                   </button>
                 </div>
               )}
@@ -755,17 +793,17 @@ export function StudioSettingsView({
             <div className="gcal-settings-actions">
               <button
                 type="button"
-                id="btn-toggle-apps-script-guide"
+                id="btn-toggle-firebase-guide"
                 className="btn btn-soft btn-sm"
-                onClick={() => setShowAppsScriptGuide((prev) => !prev)}
+                onClick={() => setShowFirebaseGuide((prev) => !prev)}
               >
-                <Code2 size={14} />
+                <ShieldCheck size={14} />
                 <span>
-                  {showAppsScriptGuide
-                    ? 'Ẩn hướng dẫn & Code Apps Script'
-                    : 'Xem hướng dẫn (2 phút) & Copy Code Apps Script'}
+                  {showFirebaseGuide
+                    ? 'Ẩn hướng dẫn tạo Firebase (60 giây)'
+                    : 'Xem hướng dẫn tạo Firebase miễn phí (60 giây, không cần viết code)'}
                 </span>
-                {showAppsScriptGuide ? (
+                {showFirebaseGuide ? (
                   <ChevronUp size={14} />
                 ) : (
                   <ChevronDown size={14} />
@@ -773,51 +811,46 @@ export function StudioSettingsView({
               </button>
             </div>
 
-            {showAppsScriptGuide && (
+            {showFirebaseGuide && (
               <div className="gcal-guide-box apps-script-guide">
                 <ol>
                   <li>
-                    Mở <strong>script.google.com</strong> (trên máy tính đang đăng nhập Google của bạn) → bấm <strong>Dự án mới (New project)</strong>.
+                    Mở <strong>console.firebase.google.com</strong> → bấm <strong>Create a project</strong> (đặt tên <code>kangphotos-sync</code>, tắt Google Analytics cho nhanh).
                   </li>
                   <li>
-                    Xoá hết nội dung mặc định trong file <code>Code.gs</code>, bấm nút <strong>Copy toàn bộ code</strong> bên dưới rồi dán vào (đã điền sẵn mã PIN <code>{draft.cloudWebhook.pin || 'kangphotos2026'}</code>).
+                    Ở menu trái chọn <strong>Build → Realtime Database → Create Database</strong> → chọn khu vực <strong>Singapore (asia-southeast1)</strong> → chọn <strong>Start in test mode</strong> → <strong>Enable</strong>.
                   </li>
                   <li>
-                    Bấm <strong>Triển khai (Deploy) → Tùy chọn triển khai mới (New deployment)</strong> → chọn loại <strong>Ứng dụng web (Web app)</strong>:
-                    <br />• Thực thi dưới tên (<em>Execute as</em>): <strong>Tôi (Me)</strong>
-                    <br />• Ai có quyền truy cập (<em>Who has access</em>): <strong>Bất kỳ ai (Anyone)</strong> → bấm <strong>Triển khai</strong> và cấp quyền Drive 1 lần duy nhất.
+                    Copy đường dẫn <strong>Database URL</strong> ở ngay đầu bảng (dạng <code>https://...firebasedatabase.app</code>) dán vào ô phía trên, đặt <strong>Mã phòng bí mật</strong> rồi bấm <strong>Đồng bộ ngay</strong>!
                   </li>
                   <li>
-                    Copy <strong>URL ứng dụng web</strong> (<code>https://script.google.com/macros/s/.../exec</code>) dán vào ô phía trên → bấm <strong>Lưu cài đặt</strong> → <strong>Đồng bộ ngay</strong>!
+                    <em>Khuyên dùng (để không bao giờ hết hạn sau 30 ngày &amp; bảo mật tuyệt đối):</em> Sang tab <strong>Rules</strong> trong Firebase Realtime Database, dán đoạn Rules bên dưới rồi bấm <strong>Publish</strong>.
                   </li>
                 </ol>
 
                 <div className="code-snippet-box">
                   <div className="code-snippet-bar">
-                    <span>Code.gs — Google Apps Script</span>
+                    <span>Firebase Realtime Database · Rules (không hết hạn)</span>
                     <button
                       type="button"
-                      id="btn-copy-apps-script"
+                      id="btn-copy-firebase-rules"
                       className="btn btn-primary btn-xs"
                       onClick={() => {
-                        const code = generateAppsScriptCode(
-                          draft.cloudWebhook.pin
-                        )
-                        navigator.clipboard?.writeText(code).then(
+                        navigator.clipboard?.writeText(FIREBASE_RULES_SNIPPET).then(
                           () =>
                             onNotify(
-                              'Đã sao chép toàn bộ Code Apps Script (kèm mã PIN của bạn)!'
+                              'Đã sao chép Firebase Rules! Dán vào tab Rules và bấm Publish.'
                             ),
                           () => onNotify('Không thể copy tự động', 'error')
                         )
                       }}
                     >
                       <Copy size={12} />
-                      <span>Copy toàn bộ code</span>
+                      <span>Copy Rules</span>
                     </button>
                   </div>
                   <pre className="code-snippet-pre">
-                    <code>{generateAppsScriptCode(draft.cloudWebhook.pin)}</code>
+                    <code>{FIREBASE_RULES_SNIPPET}</code>
                   </pre>
                 </div>
               </div>

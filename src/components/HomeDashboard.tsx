@@ -31,12 +31,18 @@ import {
   STATUS_META,
 } from '../utils/format'
 
+import {
+  type RealtimeConnectionStatus,
+  sanitizeRoomCode,
+} from '../utils/realtimeRoomSync'
+
 interface HomeDashboardProps {
   vouchers: Voucher[]
   activeVoucher: Voucher
   settings: StudioSettings
   syncMeta: LocalSyncMeta
   isDriveSyncing: boolean
+  realtimeStatus: RealtimeConnectionStatus
   isStandalone: boolean
   canNativeInstall: boolean
   onNavigate: (tab: AppTab) => void
@@ -65,6 +71,7 @@ export function HomeDashboard({
   settings,
   syncMeta,
   isDriveSyncing,
+  realtimeStatus,
   isStandalone,
   canNativeInstall,
   onNavigate,
@@ -138,9 +145,12 @@ export function HomeDashboard({
     }
   }, [vouchers, todayISO, currentMonthPrefix])
 
-  const hasWebhookSync = Boolean(settings.cloudWebhook.webhookUrl.trim())
+  const hasRoomSync = Boolean(
+    settings.realtimeRoom.databaseUrl.trim() &&
+      sanitizeRoomCode(settings.realtimeRoom.roomCode).length >= 6
+  )
   const hasClientId = Boolean(settings.googleCalendar.clientId.trim())
-  const hasAnySync = hasWebhookSync || hasClientId
+  const hasAnySync = hasRoomSync || hasClientId
   const lastSyncLabel = formatSyncShort(syncMeta.lastDriveSyncAt)
   const nextCalendarVoucher =
     overview.upcomingSessions[0]?.voucher ?? activeVoucher
@@ -405,19 +415,25 @@ export function HomeDashboard({
           >
             <div className="home-module-top">
               <div
-                className={`home-module-icon ${lastSyncLabel || hasWebhookSync ? 'home-module-icon--green' : 'home-module-icon--accent'}`}
+                className={`home-module-icon ${realtimeStatus === 'connected' || lastSyncLabel || hasRoomSync ? 'home-module-icon--green' : 'home-module-icon--accent'}`}
               >
-                {lastSyncLabel ? <CloudCheck size={18} /> : <Cloud size={18} />}
+                {realtimeStatus === 'connected' || lastSyncLabel ? (
+                  <CloudCheck size={18} />
+                ) : (
+                  <Cloud size={18} />
+                )}
               </div>
               <span
-                className={`home-module-badge ${lastSyncLabel || hasWebhookSync ? 'home-module-badge--green' : ''}`}
+                className={`home-module-badge ${realtimeStatus === 'connected' || lastSyncLabel || hasRoomSync ? 'home-module-badge--green' : ''}`}
               >
                 {isDriveSyncing
                   ? 'Đang đồng bộ...'
-                  : hasWebhookSync
-                    ? lastSyncLabel
-                      ? `Không cần đăng nhập · ${lastSyncLabel}`
-                      : 'Không cần đăng nhập ✓'
+                  : hasRoomSync
+                    ? realtimeStatus === 'connected'
+                      ? 'Realtime đang bật ●'
+                      : lastSyncLabel
+                        ? `Mã phòng · ${lastSyncLabel}`
+                        : 'Mã phòng Cloud · Sẵn sàng'
                     : lastSyncLabel
                       ? `Đã đồng bộ · ${lastSyncLabel}`
                       : hasClientId
@@ -426,19 +442,19 @@ export function HomeDashboard({
               </span>
             </div>
             <h3 className="home-module-title">
-              Đồng bộ PC ↔ Điện thoại {hasWebhookSync ? '(Không cần đăng nhập)' : '(Cloud / Drive)'}
+              Đồng bộ Realtime PC ↔ Điện thoại
             </h3>
             <p className="home-module-desc">
-              {hasWebhookSync
-                ? 'Tự động đồng bộ 2 chiều phiếu, lịch chụp & chấm công qua Google Apps Script + Mã PIN — không cần đăng nhập mail.'
-                : 'Đồng bộ 2 chiều toàn bộ phiếu, lịch chụp & cài đặt Studio giữa PC và điện thoại (hỗ trợ chế độ không cần đăng nhập mail).'}
+              {hasRoomSync
+                ? 'Đồng bộ tức thì không cần đăng nhập mail bằng Mã phòng Cloud — PC vừa lưu phiếu là điện thoại tự cập nhật.'
+                : 'Đồng bộ tự động bằng Mã phòng Realtime Cloud (không cần đăng nhập Gmail) hoặc qua Google Drive cá nhân.'}
             </p>
             <span className="home-module-cta">
-              {hasWebhookSync
-                ? 'Đồng bộ ngay (không cần đăng nhập)'
+              {hasRoomSync
+                ? 'Đồng bộ phòng ngay'
                 : hasClientId
                   ? 'Đồng bộ ngay với Google Drive'
-                  : 'Thiết lập đồng bộ ngay'}{' '}
+                  : 'Thiết lập Mã phòng Cloud'}{' '}
               <ArrowRight size={14} />
             </span>
           </button>

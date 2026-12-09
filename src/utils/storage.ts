@@ -1,7 +1,7 @@
 import type {
-  CloudWebhookSettings,
   GoogleCalendarSettings,
   LocalSyncMeta,
+  RealtimeRoomSettings,
   ServicePreset,
   StudioSettings,
   TeamMember,
@@ -22,9 +22,9 @@ export const DEFAULT_GOOGLE_CALENDAR_SETTINGS: GoogleCalendarSettings = {
   autoSyncDrive: true,
 }
 
-export const DEFAULT_CLOUD_WEBHOOK_SETTINGS: CloudWebhookSettings = {
-  webhookUrl: '',
-  pin: 'kangphotos2026',
+export const DEFAULT_REALTIME_ROOM_SETTINGS: RealtimeRoomSettings = {
+  databaseUrl: '',
+  roomCode: 'kangphotos-2026',
   autoSync: true,
 }
 
@@ -154,7 +154,7 @@ export const DEFAULT_STUDIO_SETTINGS: StudioSettings = {
   quickDetailSnippets: DEFAULT_QUICK_DETAIL_SNIPPETS,
   teamMembers: DEFAULT_TEAM_MEMBERS,
   googleCalendar: DEFAULT_GOOGLE_CALENDAR_SETTINGS,
-  cloudWebhook: DEFAULT_CLOUD_WEBHOOK_SETTINGS,
+  realtimeRoom: DEFAULT_REALTIME_ROOM_SETTINGS,
 }
 
 export function createSampleVouchers(settings: StudioSettings): Voucher[] {
@@ -511,9 +511,9 @@ export function loadStudioSettings(): StudioSettings {
         ...DEFAULT_GOOGLE_CALENDAR_SETTINGS,
         ...(parsed.googleCalendar || {}),
       },
-      cloudWebhook: {
-        ...DEFAULT_CLOUD_WEBHOOK_SETTINGS,
-        ...(parsed.cloudWebhook || {}),
+      realtimeRoom: {
+        ...DEFAULT_REALTIME_ROOM_SETTINGS,
+        ...(parsed.realtimeRoom || {}),
       },
     }
   } catch {

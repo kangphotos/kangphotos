@@ -31,12 +31,12 @@ import type {
   Voucher,
   VoucherStatus,
 } from './types/studio'
-import { syncWithCloudWebhook } from './utils/cloudWebhookSync'
 import { exportVoucherToPng, triggerPrintPdf } from './utils/export'
 import { generateId, generateVoucherCode, getTodayISO } from './utils/format'
 import {
   type DriveSyncMode,
   isDriveSessionActive,
+  mergeCloudPayloads,
   syncWithGoogleDrive,
 } from './utils/googleDriveSync'
 import {
@@ -44,6 +44,14 @@ import {
   isRunningStandalone,
   registerPwaServiceWorker,
 } from './utils/pwa'
+import {
+  preserveLocalRoomCredentials,
+  type RealtimeConnectionStatus,
+  type RealtimeRoomPayload,
+  sanitizeRoomCode,
+  subscribeRealtimeRoom,
+  syncWithRealtimeRoom,
+} from './utils/realtimeRoomSync'
 import {
   applyDraftToVoucher,
   type ParsedVoucherDraft,
@@ -80,19 +88,19 @@ function formatShortTime(iso: string | null): string {
 }
 
 interface IncomingSyncParams {
-  syncUrl: string
-  syncPin: string
+  roomDb: string
+  roomCode: string
   clientId: string
 }
 
 function readIncomingSyncParams(): IncomingSyncParams {
   if (typeof window === 'undefined') {
-    return { syncUrl: '', syncPin: '', clientId: '' }
+    return { roomDb: '', roomCode: '', clientId: '' }
   }
   const params = new URLSearchParams(window.location.search)
   return {
-    syncUrl: params.get('syncurl')?.trim() || '',
-    syncPin: params.get('syncpin')?.trim() || '',
+    roomDb: params.get('roomdb')?.trim() || '',
+    roomCode: params.get('room')?.trim() || '',
     clientId: params.get('gclient')?.trim() || '',
   }
 }
@@ -104,14 +112,14 @@ export function App() {
   const [settings, setSettings] = useState<StudioSettings>(() => {
     const loaded = loadStudioSettings()
     const fromUrl = readIncomingSyncParams()
-    if (!fromUrl.syncUrl && !fromUrl.syncPin && !fromUrl.clientId) return loaded
+    if (!fromUrl.roomDb && !fromUrl.roomCode && !fromUrl.clientId) return loaded
     return {
       ...loaded,
-      cloudWebhook: {
-        ...loaded.cloudWebhook,
-        webhookUrl: fromUrl.syncUrl || loaded.cloudWebhook.webhookUrl,
-        pin: fromUrl.syncPin || loaded.cloudWebhook.pin,
-        autoSync: fromUrl.syncUrl ? true : loaded.cloudWebhook.autoSync,
+      realtimeRoom: {
+        ...loaded.realtimeRoom,
+        databaseUrl: fromUrl.roomDb || loaded.realtimeRoom.databaseUrl,
+        roomCode: fromUrl.roomCode || loaded.realtimeRoom.roomCode,
+        autoSync: fromUrl.roomDb ? true : loaded.realtimeRoom.autoSync,
       },
       googleCalendar: {
         ...loaded.googleCalendar,
@@ -135,6 +143,8 @@ export function App() {
   })
   const [isExportingPng, setIsExportingPng] = useState(false)
   const [isDriveSyncing, setIsDriveSyncing] = useState(false)
+  const [realtimeStatus, setRealtimeStatus] =
+    useState<RealtimeConnectionStatus>('idle')
   const [exportVoucherTarget, setExportVoucherTarget] = useState<Voucher | null>(
     null
   )
@@ -157,6 +167,8 @@ export function App() {
   const hiddenExportRef = useRef<HTMLDivElement | null>(null)
   const autoSyncRevisionRef = useRef(0)
   const driveSyncingRef = useRef(false)
+  const clientInstanceIdRef = useRef<string>(generateId())
+  const lastPushedSyncedAtRef = useRef<string | null>(null)
 
   const addToast = useCallback(
     (text: string, type: ToastMessage['type'] = 'success') => {
@@ -248,37 +260,43 @@ export function App() {
 
   const isExistingActive = vouchers.some((v) => v.id === activeVoucher.id)
 
+  const latestStateRef = useRef({ vouchers, settings, syncMeta })
+  useEffect(() => {
+    latestStateRef.current = { vouchers, settings, syncMeta }
+  }, [vouchers, settings, syncMeta])
+
   const handleDriveSync = useCallback(
     async (
       mode: DriveSyncMode = 'merge',
       settingsOverride?: StudioSettings,
       silent = false,
-      provider: 'auto' | 'webhook' | 'drive' = 'auto'
+      provider: 'auto' | 'room' | 'drive' = 'auto'
     ) => {
       if (driveSyncingRef.current) return
       const effectiveSettings = settingsOverride ?? settings
-      const webhookUrl = effectiveSettings.cloudWebhook.webhookUrl.trim()
+      const dbUrl = effectiveSettings.realtimeRoom.databaseUrl.trim()
+      const roomCode = sanitizeRoomCode(effectiveSettings.realtimeRoom.roomCode)
+      const hasRoom = Boolean(dbUrl && roomCode.length >= 6)
       const clientId = effectiveSettings.googleCalendar.clientId.trim()
 
-      const useWebhook =
-        provider === 'webhook' || (provider === 'auto' && Boolean(webhookUrl))
+      const useRoom = provider === 'room' || (provider === 'auto' && hasRoom)
 
-      if (useWebhook && !webhookUrl) {
+      if (useRoom && !hasRoom) {
         if (!silent) {
           setActiveTab('settings')
           addToast(
-            'Dán Link Web App Google Apps Script trong Cài đặt Studio để đồng bộ không cần đăng nhập.',
+            'Nhập Firebase Realtime Database URL và Mã phòng (tối thiểu 6 ký tự) trong Cài đặt Studio để đồng bộ không cần đăng nhập.',
             'info'
           )
         }
         return
       }
 
-      if (!useWebhook && !clientId) {
+      if (!useRoom && !clientId) {
         if (!silent) {
           setActiveTab('settings')
           addToast(
-            'Thiết lập đồng bộ không cần đăng nhập (Google Apps Script) hoặc Google Drive trong Cài đặt Studio để đồng bộ PC ↔ Điện thoại.',
+            'Thiết lập Mã phòng Realtime Cloud (không cần đăng nhập) hoặc Google Drive trong Cài đặt Studio để đồng bộ PC ↔ Điện thoại.',
             'info'
           )
         }
@@ -288,57 +306,92 @@ export function App() {
       driveSyncingRef.current = true
       setIsDriveSyncing(true)
       try {
-        const result = useWebhook
-          ? await syncWithCloudWebhook({
-              vouchers,
-              settings: effectiveSettings,
-              meta: syncMeta,
-              mode,
-            })
-          : await syncWithGoogleDrive({
-              vouchers,
-              settings: effectiveSettings,
-              meta: syncMeta,
-              mode,
-              silentOnly: silent,
-            })
+        if (useRoom) {
+          const result = await syncWithRealtimeRoom({
+            vouchers,
+            settings: effectiveSettings,
+            meta: syncMeta,
+            mode,
+            clientInstanceId: clientInstanceIdRef.current,
+          })
+          lastPushedSyncedAtRef.current = result.syncedAt
+          setRealtimeStatus('connected')
+          setVouchers(result.vouchers)
+          setSettings(result.settings)
+          setSyncMeta(result.meta)
 
-        setVouchers(result.vouchers)
-        setSettings(result.settings)
-        setSyncMeta(result.meta)
+          setActiveVoucher((curr) => {
+            const updated = result.vouchers.find((v) => v.id === curr.id)
+            if (updated) return updated
+            if (mode === 'pull' && result.vouchers.length > 0) {
+              return result.vouchers[0]
+            }
+            if (!syncMeta.hasUserEdited && result.vouchers.length > 0) {
+              return result.vouchers[0]
+            }
+            return curr
+          })
 
-        setActiveVoucher((curr) => {
-          const updated = result.vouchers.find((v) => v.id === curr.id)
-          if (updated) return updated
-          if (mode === 'pull' && result.vouchers.length > 0) {
-            return result.vouchers[0]
+          if (!silent) {
+            if (mode === 'pull') {
+              addToast(
+                `Đã tải ${result.vouchers.length} phiếu & cài đặt từ phòng Realtime Cloud!`
+              )
+            } else if (mode === 'push') {
+              addToast(
+                `Đã đẩy ${result.vouchers.length} phiếu & cài đặt lên phòng Realtime Cloud!`
+              )
+            } else {
+              const summary = result.hadRemoteFile
+                ? `Đồng bộ Realtime Cloud thành công (nhận ${result.pulledCount}, gửi ${result.pushedCount} thay đổi)!`
+                : `Đã tạo phòng đồng bộ Realtime đầu tiên (${result.vouchers.length} phiếu)!`
+              addToast(summary)
+            }
           }
-          if (!syncMeta.hasUserEdited && result.vouchers.length > 0) {
-            return result.vouchers[0]
-          }
-          return curr
-        })
+        } else {
+          const result = await syncWithGoogleDrive({
+            vouchers,
+            settings: effectiveSettings,
+            meta: syncMeta,
+            mode,
+            silentOnly: silent,
+          })
 
-        if (!silent) {
-          const targetLabel = useWebhook
-            ? 'Cloud (không cần đăng nhập)'
-            : 'Google Drive'
-          if (mode === 'pull') {
-            addToast(
-              `Đã tải ${result.vouchers.length} phiếu & cài đặt từ ${targetLabel}!`
-            )
-          } else if (mode === 'push') {
-            addToast(
-              `Đã đẩy ${result.vouchers.length} phiếu & cài đặt lên ${targetLabel}!`
-            )
-          } else {
-            const summary = result.hadRemoteFile
-              ? `Đồng bộ ${targetLabel} thành công (nhận ${result.pulledCount}, gửi ${result.pushedCount} thay đổi)!`
-              : `Đã tạo bản đồng bộ đầu tiên (${result.vouchers.length} phiếu) trên ${targetLabel}!`
-            addToast(summary)
+          setVouchers(result.vouchers)
+          setSettings(result.settings)
+          setSyncMeta(result.meta)
+
+          setActiveVoucher((curr) => {
+            const updated = result.vouchers.find((v) => v.id === curr.id)
+            if (updated) return updated
+            if (mode === 'pull' && result.vouchers.length > 0) {
+              return result.vouchers[0]
+            }
+            if (!syncMeta.hasUserEdited && result.vouchers.length > 0) {
+              return result.vouchers[0]
+            }
+            return curr
+          })
+
+          if (!silent) {
+            if (mode === 'pull') {
+              addToast(
+                `Đã tải ${result.vouchers.length} phiếu & cài đặt từ Google Drive!`
+              )
+            } else if (mode === 'push') {
+              addToast(
+                `Đã đẩy ${result.vouchers.length} phiếu & cài đặt lên Google Drive!`
+              )
+            } else {
+              const summary = result.hadRemoteFile
+                ? `Đồng bộ Google Drive thành công (nhận ${result.pulledCount}, gửi ${result.pushedCount} thay đổi)!`
+                : `Đã tạo bản đồng bộ đầu tiên (${result.vouchers.length} phiếu) trên Google Drive!`
+              addToast(summary)
+            }
           }
         }
       } catch (err) {
+        if (useRoom) setRealtimeStatus('error')
         if (!silent) {
           const msg =
             err instanceof Error
@@ -359,17 +412,17 @@ export function App() {
     handleDriveSyncRef.current = handleDriveSync
   }, [handleDriveSync])
 
-  // Clean ?syncurl, ?syncpin, ?gclient query params after initial capture & auto-sync incoming mobile links
+  // Clean ?roomdb, ?room, ?gclient query params after initial capture & auto-join incoming mobile room links
   useEffect(() => {
     const hasIncoming =
-      Boolean(incomingSync.syncUrl) ||
-      Boolean(incomingSync.syncPin) ||
+      Boolean(incomingSync.roomDb) ||
+      Boolean(incomingSync.roomCode) ||
       Boolean(incomingSync.clientId)
     if (!hasIncoming) return
 
     const params = new URLSearchParams(window.location.search)
     let dirtyUrl = false
-    for (const key of ['syncurl', 'syncpin', 'gclient']) {
+    for (const key of ['roomdb', 'room', 'gclient']) {
       if (params.has(key)) {
         params.delete(key)
         dirtyUrl = true
@@ -382,15 +435,15 @@ export function App() {
     }
 
     const timer = window.setTimeout(() => {
-      if (incomingSync.syncUrl) {
+      if (incomingSync.roomDb) {
         addToast(
-          'Đã nhận cấu hình đồng bộ không cần đăng nhập! Đang tự động tải dữ liệu Studio...',
+          'Đã vào phòng đồng bộ Realtime Cloud! Đang tự động tải dữ liệu Studio...',
           'info'
         )
-        void handleDriveSyncRef.current('merge', undefined, false, 'webhook')
+        void handleDriveSyncRef.current('merge', undefined, false, 'room')
       } else if (incomingSync.clientId) {
         addToast(
-          'Đã nhận mã Google Client ID! Bấm nút "Đồng bộ Drive" trên thanh trên cùng để tải toàn bộ dữ liệu Studio.',
+          'Đã nhận mã Google Client ID! Bấm nút "Đồng bộ Cloud" trên thanh trên cùng để tải toàn bộ dữ liệu Studio.',
           'info'
         )
       }
@@ -398,19 +451,84 @@ export function App() {
     return () => window.clearTimeout(timer)
   }, [incomingSync, addToast])
 
-  // Silent startup auto-sync when login-free Apps Script webhook is already configured
-  const initialWebhookUrlRef = useRef(settings.cloudWebhook.webhookUrl.trim())
-  const initialWebhookAutoRef = useRef(settings.cloudWebhook.autoSync)
-  useEffect(() => {
-    if (incomingSync.syncUrl) return
-    if (!initialWebhookUrlRef.current || !initialWebhookAutoRef.current) return
-    if (typeof navigator !== 'undefined' && !navigator.onLine) return
+  // Live Realtime SSE subscription to Firebase Realtime Database room
+  const roomDbUrl = settings.realtimeRoom.databaseUrl.trim()
+  const roomCodeClean = sanitizeRoomCode(settings.realtimeRoom.roomCode)
+  const canRealtimeSubscribe = Boolean(
+    isOnline &&
+      settings.realtimeRoom.autoSync &&
+      roomDbUrl &&
+      roomCodeClean.length >= 6
+  )
 
-    const timer = window.setTimeout(() => {
-      void handleDriveSyncRef.current('merge', undefined, true, 'webhook')
-    }, 650)
-    return () => window.clearTimeout(timer)
-  }, [incomingSync.syncUrl])
+  useEffect(() => {
+    if (!canRealtimeSubscribe) return
+
+    let receivedFirstFrame = false
+    const unsubscribe = subscribeRealtimeRoom({
+      databaseUrl: roomDbUrl,
+      roomCode: roomCodeClean,
+      onStatusChange: (status) => {
+        setRealtimeStatus(status)
+      },
+      onRemotePayload: (remote: RealtimeRoomPayload | null) => {
+        const isInitialFrame = !receivedFirstFrame
+        receivedFirstFrame = true
+
+        if (!remote || !Array.isArray(remote.vouchers)) return
+        if (
+          remote.pushedBy === clientInstanceIdRef.current ||
+          (remote.syncedAt && remote.syncedAt === lastPushedSyncedAtRef.current)
+        ) {
+          return
+        }
+
+        const current = latestStateRef.current
+        const merged = mergeCloudPayloads(
+          {
+            vouchers: current.vouchers,
+            settings: current.settings,
+            meta: current.syncMeta,
+          },
+          remote
+        )
+        const nextSettings = preserveLocalRoomCredentials(
+          merged.settings,
+          current.settings
+        )
+        const nowIso = new Date().toISOString()
+
+        setVouchers(merged.vouchers)
+        setSettings(nextSettings)
+        setSyncMeta((prev) => ({
+          ...prev,
+          hasUserEdited: true,
+          settingsUpdatedAt: merged.settingsUpdatedAt || prev.settingsUpdatedAt,
+          deletedVoucherIds: merged.deletedVoucherIds,
+          lastDriveSyncAt: nowIso,
+        }))
+        setActiveVoucher((curr) => {
+          const updated = merged.vouchers.find((v) => v.id === curr.id)
+          if (updated) return updated
+          if (!current.syncMeta.hasUserEdited && merged.vouchers.length > 0) {
+            return merged.vouchers[0]
+          }
+          return curr
+        })
+
+        if (!isInitialFrame && merged.pulledCount > 0) {
+          addToast(
+            `Đã tự động nhận ${merged.pulledCount} cập nhật mới từ thiết bị khác!`,
+            'info'
+          )
+        }
+      },
+    })
+
+    return () => {
+      unsubscribe()
+    }
+  }, [canRealtimeSubscribe, roomDbUrl, roomCodeClean, addToast])
 
   // Auto-sync when returning back online after offline show work
   const wasOfflineRef = useRef(false)
@@ -421,22 +539,15 @@ export function App() {
     }
     if (!wasOfflineRef.current) return
     wasOfflineRef.current = false
-    if (
-      settings.cloudWebhook.webhookUrl.trim() &&
-      settings.cloudWebhook.autoSync
-    ) {
+    if (canRealtimeSubscribe) {
       const timer = window.setTimeout(() => {
-        void handleDriveSyncRef.current('merge', undefined, true, 'webhook')
-      }, 1200)
+        void handleDriveSyncRef.current('merge', undefined, true, 'room')
+      }, 1000)
       return () => window.clearTimeout(timer)
     }
-  }, [
-    isOnline,
-    settings.cloudWebhook.webhookUrl,
-    settings.cloudWebhook.autoSync,
-  ])
+  }, [isOnline, canRealtimeSubscribe])
 
-  // Automatic background cloud sync (debounced 2.5s) after edits
+  // Automatic background cloud sync (debounced 1.5s for Realtime Room, 2.5s for Drive OAuth)
   const [autoSyncTick, setAutoSyncTick] = useState(0)
   const scheduleAutoSync = useCallback(() => {
     markLocalDirty()
@@ -445,11 +556,10 @@ export function App() {
 
   useEffect(() => {
     if (autoSyncTick === 0 || !isOnline) return
-    const webhookUrl = settings.cloudWebhook.webhookUrl.trim()
-    if (webhookUrl && settings.cloudWebhook.autoSync) {
+    if (canRealtimeSubscribe) {
       const timer = window.setTimeout(() => {
-        void handleDriveSync('merge', undefined, true, 'webhook')
-      }, 2500)
+        void handleDriveSync('merge', undefined, true, 'room')
+      }, 1500)
       return () => window.clearTimeout(timer)
     }
 
@@ -468,8 +578,7 @@ export function App() {
   }, [
     autoSyncTick,
     isOnline,
-    settings.cloudWebhook.webhookUrl,
-    settings.cloudWebhook.autoSync,
+    canRealtimeSubscribe,
     settings.googleCalendar.autoSyncDrive,
     settings.googleCalendar.clientId,
     handleDriveSync,
@@ -787,10 +896,10 @@ export function App() {
               ...DEFAULT_STUDIO_SETTINGS,
               ...prev,
               ...parsed.settings,
-              cloudWebhook: {
-                ...DEFAULT_STUDIO_SETTINGS.cloudWebhook,
-                ...(prev.cloudWebhook || {}),
-                ...(parsed.settings?.cloudWebhook || {}),
+              realtimeRoom: {
+                ...DEFAULT_STUDIO_SETTINGS.realtimeRoom,
+                ...(prev.realtimeRoom || {}),
+                ...(parsed.settings?.realtimeRoom || {}),
               },
               googleCalendar: {
                 ...DEFAULT_STUDIO_SETTINGS.googleCalendar,
@@ -915,10 +1024,15 @@ export function App() {
     [activeVoucher.id, scheduleAutoSync, addToast]
   )
 
-  const hasWebhookSync = Boolean(settings.cloudWebhook.webhookUrl.trim())
+  const hasRoomSync = Boolean(roomDbUrl && roomCodeClean.length >= 6)
   const hasClientId = Boolean(settings.googleCalendar.clientId.trim())
-  const hasCloudSync = hasWebhookSync || hasClientId
+  const hasCloudSync = hasRoomSync || hasClientId
   const driveSyncedTime = formatShortTime(syncMeta.lastDriveSyncAt)
+  const displayRealtimeStatus: RealtimeConnectionStatus = canRealtimeSubscribe
+    ? realtimeStatus === 'idle'
+      ? 'connecting'
+      : realtimeStatus
+    : 'idle'
 
   return (
     <>
@@ -967,23 +1081,25 @@ export function App() {
               <button
                 type="button"
                 id="btn-top-drive-sync"
-                className={`drive-nav-pill ${hasCloudSync && driveSyncedTime ? 'is-synced' : ''} ${hasCloudSync && !driveSyncedTime ? 'is-ready' : ''}`}
+                className={`drive-nav-pill ${displayRealtimeStatus === 'connected' || (hasCloudSync && driveSyncedTime) ? 'is-synced' : ''} ${hasCloudSync && displayRealtimeStatus !== 'connected' && !driveSyncedTime ? 'is-ready' : ''}`}
                 disabled={isDriveSyncing}
                 onClick={() => void handleDriveSync('merge')}
                 title={
-                  hasWebhookSync
-                    ? syncMeta.lastDriveSyncAt
-                      ? `Đồng bộ không cần đăng nhập (lần cuối ${driveSyncedTime}) — Bấm để đồng bộ ngay`
-                      : 'Đồng bộ PC ↔ Điện thoại không cần đăng nhập — Bấm để đồng bộ ngay'
+                  hasRoomSync
+                    ? displayRealtimeStatus === 'connected'
+                      ? `Realtime Cloud đang kết nối (Phòng: ${roomCodeClean}) — Bấm để đồng bộ ngay`
+                      : `Đồng bộ Mã phòng Cloud (${roomCodeClean}) — Bấm để đồng bộ ngay`
                     : hasClientId
                       ? syncMeta.lastDriveSyncAt
                         ? `Đồng bộ Google Drive (lần cuối ${driveSyncedTime}) — Bấm để đồng bộ ngay`
                         : 'Bấm để đồng bộ dữ liệu PC ↔ Điện thoại qua Google Drive'
-                      : 'Thiết lập đồng bộ PC ↔ Điện thoại (hỗ trợ không cần đăng nhập mail)'
+                      : 'Thiết lập Mã phòng Realtime Cloud (không cần đăng nhập mail)'
                 }
               >
                 {isDriveSyncing ? (
                   <RefreshCw size={14} className="spin-icon" />
+                ) : displayRealtimeStatus === 'connected' ? (
+                  <span className="realtime-dot" aria-hidden="true" />
                 ) : hasCloudSync && driveSyncedTime ? (
                   <CloudCheck size={14} />
                 ) : (
@@ -992,10 +1108,14 @@ export function App() {
                 <span>
                   {isDriveSyncing
                     ? 'Đang đồng bộ...'
-                    : hasWebhookSync
-                      ? driveSyncedTime
-                        ? `Cloud · ${driveSyncedTime}`
-                        : 'Đồng bộ Cloud'
+                    : hasRoomSync
+                      ? displayRealtimeStatus === 'connected'
+                        ? driveSyncedTime
+                          ? `Realtime · ${driveSyncedTime}`
+                          : 'Realtime'
+                        : driveSyncedTime
+                          ? `Cloud · ${driveSyncedTime}`
+                          : 'Đồng bộ Cloud'
                       : hasClientId && driveSyncedTime
                         ? `Drive · ${driveSyncedTime}`
                         : 'Đồng bộ Cloud'}
@@ -1022,6 +1142,7 @@ export function App() {
               settings={settings}
               syncMeta={syncMeta}
               isDriveSyncing={isDriveSyncing}
+              realtimeStatus={displayRealtimeStatus}
               isStandalone={isStandalone}
               canNativeInstall={Boolean(deferredInstallPrompt)}
               onNavigate={setActiveTab}
@@ -1092,10 +1213,11 @@ export function App() {
 
           {activeTab === 'settings' && (
             <StudioSettingsView
-              key={`${settings.cloudWebhook.webhookUrl}:${settings.cloudWebhook.pin}:${settings.googleCalendar.clientId}:${syncMeta.lastDriveSyncAt || ''}`}
+              key={`${settings.realtimeRoom.databaseUrl}:${settings.realtimeRoom.roomCode}:${settings.googleCalendar.clientId}:${syncMeta.settingsUpdatedAt || ''}`}
               settings={settings}
               syncMeta={syncMeta}
               isDriveSyncing={isDriveSyncing}
+              realtimeStatus={displayRealtimeStatus}
               onSave={handleSaveSettings}
               onDriveSync={(mode, override, provider) =>
                 void handleDriveSync(mode, override, false, provider)
