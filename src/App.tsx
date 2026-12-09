@@ -7,8 +7,10 @@ import {
   PenSquare,
   RefreshCw,
   Settings,
+  Wallet,
 } from 'lucide-react'
 import { CalendarSyncModal } from './components/CalendarSyncModal'
+import { PayrollProfitView } from './components/PayrollProfitView'
 import { ShootCalendar } from './components/ShootCalendar'
 import { SmartImportModal } from './components/SmartImportModal'
 import { StudioLogo } from './components/StudioLogo'
@@ -55,6 +57,7 @@ const NAV_TABS: Array<{
   { id: 'editor', label: 'Tạo & Sửa Phiếu', icon: PenSquare },
   { id: 'vouchers', label: 'Danh sách Phiếu', icon: FileSpreadsheet },
   { id: 'schedule', label: 'Lịch Chụp', icon: CalendarDays },
+  { id: 'payroll', label: 'Chấm công & Lợi nhuận', icon: Wallet },
   { id: 'settings', label: 'Cài đặt Studio', icon: Settings },
 ]
 
@@ -366,6 +369,16 @@ export function App() {
         })),
         items: voucher.items.map((item) => ({ ...item, id: generateId() })),
         deposits: [],
+        crewPayouts: (voucher.crewPayouts ?? []).map((p) => ({
+          ...p,
+          id: generateId(),
+          paid: false,
+          paidDate: undefined,
+        })),
+        expenses: (voucher.expenses ?? []).map((ex) => ({
+          ...ex,
+          id: generateId(),
+        })),
       }
       setVouchers((prev) => [duplicated, ...prev])
       setActiveVoucher(duplicated)
@@ -636,6 +649,69 @@ export function App() {
     [settings, vouchers, addToast]
   )
 
+  const handleTogglePayoutPaid = useCallback(
+    (voucherId: string, payoutId: string, paid: boolean) => {
+      const nowIso = new Date().toISOString()
+      const paidDate = paid ? getTodayISO() : undefined
+      const patchVoucher = (v: Voucher): Voucher => ({
+        ...v,
+        updatedAt: nowIso,
+        crewPayouts: (v.crewPayouts ?? []).map((p) =>
+          p.id === payoutId ? { ...p, paid, paidDate } : p
+        ),
+      })
+
+      setVouchers((prev) =>
+        prev.map((v) => (v.id === voucherId ? patchVoucher(v) : v))
+      )
+      if (activeVoucher.id === voucherId) {
+        setActiveVoucher((prev) => patchVoucher(prev))
+      }
+      setSyncMeta((prev) => ({ ...prev, hasUserEdited: true }))
+      scheduleAutoSync()
+      addToast(
+        paid ? 'Đã đánh dấu đã thanh toán công ekip' : 'Đã chuyển về chưa thanh toán',
+        'info'
+      )
+    },
+    [activeVoucher.id, scheduleAutoSync, addToast]
+  )
+
+  const handleMarkMemberPaidForPeriod = useCallback(
+    (entries: Array<{ voucherId: string; payoutId: string }>) => {
+      if (entries.length === 0) return
+      const nowIso = new Date().toISOString()
+      const todayISO = getTodayISO()
+      const byVoucher = new Map<string, Set<string>>()
+      for (const e of entries) {
+        const set = byVoucher.get(e.voucherId) ?? new Set<string>()
+        set.add(e.payoutId)
+        byVoucher.set(e.voucherId, set)
+      }
+
+      const patchVoucher = (v: Voucher): Voucher => {
+        const targetIds = byVoucher.get(v.id)
+        if (!targetIds) return v
+        return {
+          ...v,
+          updatedAt: nowIso,
+          crewPayouts: (v.crewPayouts ?? []).map((p) =>
+            targetIds.has(p.id) ? { ...p, paid: true, paidDate: todayISO } : p
+          ),
+        }
+      }
+
+      setVouchers((prev) => prev.map(patchVoucher))
+      if (byVoucher.has(activeVoucher.id)) {
+        setActiveVoucher((prev) => patchVoucher(prev))
+      }
+      setSyncMeta((prev) => ({ ...prev, hasUserEdited: true }))
+      scheduleAutoSync()
+      addToast(`Đã đánh dấu thanh toán công cho ${entries.length} show!`)
+    },
+    [activeVoucher.id, scheduleAutoSync, addToast]
+  )
+
   const hasClientId = Boolean(settings.googleCalendar.clientId.trim())
   const driveSyncedTime = formatShortTime(syncMeta.lastDriveSyncAt)
 
@@ -759,6 +835,17 @@ export function App() {
               onEditVoucher={handleEditVoucher}
               onCreateForDate={(dateISO) => handleCreateNewVoucher(dateISO)}
               onOpenCalendarSync={(v) => setCalendarModalTargetId(v.id)}
+            />
+          )}
+
+          {activeTab === 'payroll' && (
+            <PayrollProfitView
+              vouchers={vouchers}
+              settings={settings}
+              onEditVoucher={handleEditVoucher}
+              onTogglePayoutPaid={handleTogglePayoutPaid}
+              onMarkMemberPaidForPeriod={handleMarkMemberPaidForPeriod}
+              onNotify={addToast}
             />
           )}
 

@@ -503,7 +503,7 @@ export function StudioSettingsView({
                         <Trash2 size={15} />
                       </button>
                     </div>
-                    <div className="form-grid-3">
+                    <div className="form-grid-2">
                       <label className="field field--compact">
                         <span>Vai trò</span>
                         <input
@@ -515,6 +515,24 @@ export function StudioSettingsView({
                             })
                           }
                           placeholder="Photo / Video / Flycam"
+                        />
+                      </label>
+                      <label className="field field--compact">
+                        <span>Cát-xê mặc định / show (VNĐ)</span>
+                        <input
+                          type="number"
+                          min={0}
+                          step={100000}
+                          value={member.defaultFee ?? 0}
+                          onChange={(e) =>
+                            updateTeamMember(member.id, {
+                              defaultFee: Math.max(
+                                0,
+                                Number(e.target.value) || 0
+                              ),
+                            })
+                          }
+                          placeholder="1500000"
                         />
                       </label>
                       <label className="field field--compact">

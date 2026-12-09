@@ -10,27 +10,35 @@ import {
   Layers,
   Plus,
   Printer,
+  Receipt,
   Save,
   Sparkles,
   Trash2,
+  TrendingUp,
   User,
   Users,
+  Wallet,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react'
 import type {
+  CrewPayout,
   DepositPayment,
   PaymentMethod,
   ServicePreset,
   ShootSession,
+  ShowExpense,
   StudioSettings,
+  TeamMember,
   Voucher,
   VoucherItem,
   VoucherStatus,
 } from '../types/studio'
 import {
   calculateLineTotal,
+  calculateShowFinance,
   calculateTotals,
+  EXPENSE_CATEGORIES,
   formatVND,
   generateId,
   getTodayISO,
@@ -82,6 +90,9 @@ export function VoucherEditor({
   const [compactPreview, setCompactPreview] = useState(false)
 
   const totals = calculateTotals(voucher)
+  const finance = calculateShowFinance(voucher)
+  const crewPayouts = voucher.crewPayouts ?? []
+  const expenses = voucher.expenses ?? []
 
   useEffect(() => {
     const el = viewportRef.current
@@ -899,6 +910,326 @@ export function VoucherEditor({
               placeholder="Ghi chú phân công ekip, lưu ý đặc biệt..."
             />
           </label>
+        </section>
+
+        {/* Section 7: Internal Crew Payroll, Show Expenses & Net Profit */}
+        <section className="form-section form-section--internal" id="section-show-payroll">
+          <div className="form-section-head form-section-head--between">
+            <div className="form-section-head-title">
+              <Wallet size={16} />
+              <h2>Chấm công Ekip &amp; Lợi nhuận show (Nội bộ)</h2>
+            </div>
+            <div className="item-actions-bar">
+              <button
+                type="button"
+                id="btn-pull-crew-from-sessions"
+                className="btn btn-soft btn-sm"
+                onClick={() => {
+                  const assignedIds = new Set<string>()
+                  for (const s of voucher.sessions) {
+                    for (const id of s.assignedMemberIds ?? []) {
+                      assignedIds.add(id)
+                    }
+                  }
+                  const existingMemberIds = new Set(
+                    crewPayouts.map((p) => p.memberId).filter(Boolean)
+                  )
+                  const additions: CrewPayout[] = []
+                  for (const member of settings.teamMembers) {
+                    if (
+                      assignedIds.has(member.id) &&
+                      !existingMemberIds.has(member.id)
+                    ) {
+                      additions.push({
+                        id: generateId(),
+                        memberId: member.id,
+                        memberName: member.name || 'Thành viên',
+                        role: member.role || '',
+                        fee: member.defaultFee || 0,
+                        bonus: 0,
+                        paid: false,
+                      })
+                    }
+                  }
+                  if (additions.length > 0) {
+                    updateField('crewPayouts', [...crewPayouts, ...additions])
+                  }
+                }}
+                title="Tự thêm các thành viên đã gán ở các buổi chụp vào bảng chấm công"
+              >
+                <Users size={14} />
+                <span>Lấy từ ekip buổi chụp</span>
+              </button>
+              <button
+                type="button"
+                id="btn-add-crew-payout"
+                className="btn btn-outline btn-sm"
+                onClick={() => {
+                  const next: CrewPayout = {
+                    id: generateId(),
+                    memberName: '',
+                    role: '',
+                    fee: 0,
+                    bonus: 0,
+                    paid: false,
+                  }
+                  updateField('crewPayouts', [...crewPayouts, next])
+                }}
+              >
+                <Plus size={14} />
+                <span>Thêm CTV / Thợ</span>
+              </button>
+            </div>
+          </div>
+
+          {settings.teamMembers.length > 0 && (
+            <div className="quick-chips-bar">
+              <span className="quick-chips-label">Thêm nhanh từ Team:</span>
+              {settings.teamMembers.map((member: TeamMember) => (
+                <button
+                  key={member.id}
+                  type="button"
+                  className="chip-btn"
+                  onClick={() => {
+                    const next: CrewPayout = {
+                      id: generateId(),
+                      memberId: member.id,
+                      memberName: member.name || 'Thành viên',
+                      role: member.role || '',
+                      fee: member.defaultFee || 0,
+                      bonus: 0,
+                      paid: false,
+                    }
+                    updateField('crewPayouts', [...crewPayouts, next])
+                  }}
+                >
+                  + {member.name}
+                  {member.defaultFee
+                    ? ` (${formatVND(member.defaultFee)})`
+                    : ''}
+                </button>
+              ))}
+            </div>
+          )}
+
+          <div className="stack-list">
+            {crewPayouts.length === 0 ? (
+              <div className="inline-empty">
+                Chưa chấm công thành viên nào cho show này. Bấm tên thành viên ở trên hoặc “Lấy từ ekip buổi chụp”.
+              </div>
+            ) : (
+              crewPayouts.map((payout) => {
+                const updatePayout = (patch: Partial<CrewPayout>) => {
+                  updateField(
+                    'crewPayouts',
+                    crewPayouts.map((p) =>
+                      p.id === payout.id ? { ...p, ...patch } : p
+                    )
+                  )
+                }
+                return (
+                  <div key={payout.id} className="sub-card">
+                    <div className="sub-card-top">
+                      <input
+                        type="text"
+                        className="sub-card-title-input"
+                        value={payout.memberName}
+                        onChange={(e) =>
+                          updatePayout({ memberName: e.target.value })
+                        }
+                        placeholder="Tên thợ / CTV"
+                      />
+                      <button
+                        type="button"
+                        className={`paid-toggle-pill ${payout.paid ? 'is-paid' : ''}`}
+                        onClick={() =>
+                          updatePayout({
+                            paid: !payout.paid,
+                            paidDate: !payout.paid ? getTodayISO() : undefined,
+                          })
+                        }
+                      >
+                        {payout.paid ? 'Đã trả ✓' : 'Chưa trả'}
+                      </button>
+                      <button
+                        type="button"
+                        className="icon-btn icon-btn--danger"
+                        onClick={() =>
+                          updateField(
+                            'crewPayouts',
+                            crewPayouts.filter((p) => p.id !== payout.id)
+                          )
+                        }
+                        aria-label="Xoá dòng chấm công"
+                      >
+                        <Trash2 size={15} />
+                      </button>
+                    </div>
+                    <div className="form-grid-3">
+                      <label className="field field--compact">
+                        <span>Vai trò</span>
+                        <input
+                          type="text"
+                          value={payout.role}
+                          onChange={(e) =>
+                            updatePayout({ role: e.target.value })
+                          }
+                          placeholder="Photo / Video"
+                        />
+                      </label>
+                      <label className="field field--compact">
+                        <span>Cát-xê (VNĐ)</span>
+                        <input
+                          type="number"
+                          min={0}
+                          step={100000}
+                          value={payout.fee}
+                          onChange={(e) =>
+                            updatePayout({
+                              fee: Math.max(0, Number(e.target.value) || 0),
+                            })
+                          }
+                        />
+                      </label>
+                      <label className="field field--compact">
+                        <span>Phụ cấp / Thưởng</span>
+                        <input
+                          type="number"
+                          min={0}
+                          step={50000}
+                          value={payout.bonus}
+                          onChange={(e) =>
+                            updatePayout({
+                              bonus: Math.max(0, Number(e.target.value) || 0),
+                            })
+                          }
+                        />
+                      </label>
+                    </div>
+                  </div>
+                )
+              })
+            )}
+          </div>
+
+          {/* Other Show Expenses */}
+          <div className="expenses-subhead">
+            <div className="expenses-subhead-title">
+              <Receipt size={14} />
+              <span>Chi phí khác của show ({expenses.length})</span>
+            </div>
+            <button
+              type="button"
+              id="btn-add-show-expense"
+              className="btn btn-ghost btn-xs"
+              onClick={() => {
+                const next: ShowExpense = {
+                  id: generateId(),
+                  category: EXPENSE_CATEGORIES[0],
+                  description: '',
+                  amount: 0,
+                }
+                updateField('expenses', [...expenses, next])
+              }}
+            >
+              <Plus size={12} />
+              <span>Thêm chi phí</span>
+            </button>
+          </div>
+
+          {expenses.length > 0 && (
+            <div className="stack-list">
+              {expenses.map((ex) => {
+                const updateExpense = (patch: Partial<ShowExpense>) => {
+                  updateField(
+                    'expenses',
+                    expenses.map((item) =>
+                      item.id === ex.id ? { ...item, ...patch } : item
+                    )
+                  )
+                }
+                return (
+                  <div key={ex.id} className="expense-row-card">
+                    <select
+                      value={ex.category}
+                      onChange={(e) =>
+                        updateExpense({ category: e.target.value })
+                      }
+                      aria-label="Danh mục chi phí"
+                    >
+                      {EXPENSE_CATEGORIES.map((cat) => (
+                        <option key={cat} value={cat}>
+                          {cat}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      type="text"
+                      value={ex.description}
+                      onChange={(e) =>
+                        updateExpense({ description: e.target.value })
+                      }
+                      placeholder="Mô tả (VD: In album, xăng xe...)"
+                    />
+                    <input
+                      type="number"
+                      min={0}
+                      step={50000}
+                      value={ex.amount}
+                      onChange={(e) =>
+                        updateExpense({
+                          amount: Math.max(0, Number(e.target.value) || 0),
+                        })
+                      }
+                      placeholder="VNĐ"
+                    />
+                    <button
+                      type="button"
+                      className="icon-btn icon-btn--danger"
+                      onClick={() =>
+                        updateField(
+                          'expenses',
+                          expenses.filter((item) => item.id !== ex.id)
+                        )
+                      }
+                      aria-label="Xoá chi phí"
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  </div>
+                )
+              })}
+            </div>
+          )}
+
+          {/* Live Show Net Profit Strip */}
+          <div className="editor-profit-strip">
+            <div>
+              <span>Doanh thu</span>
+              <strong>{formatVND(finance.grandTotal)}</strong>
+            </div>
+            <div>
+              <span>Cát-xê Ekip</span>
+              <strong>{formatVND(finance.crewCost)}</strong>
+            </div>
+            <div>
+              <span>Chi phí khác</span>
+              <strong>{formatVND(finance.expenseCost)}</strong>
+            </div>
+            <div className="editor-profit-net">
+              <span>
+                <TrendingUp size={11} style={{ verticalAlign: -1, marginRight: 3 }} />
+                Lợi nhuận ({finance.profitMargin}%)
+              </span>
+              <strong
+                className={
+                  finance.netProfit >= 0 ? 'text-paid' : 'text-danger'
+                }
+              >
+                {formatVND(finance.netProfit)}
+              </strong>
+            </div>
+          </div>
         </section>
       </div>
 

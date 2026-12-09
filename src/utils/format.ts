@@ -90,6 +90,57 @@ export function calculateTotals(
   }
 }
 
+export const EXPENSE_CATEGORIES = [
+  'Di chuyển',
+  'In ấn / Album',
+  'Thuê thiết bị',
+  'Ăn uống ekip',
+  'Đạo cụ / Hoa',
+  'Khác',
+] as const
+
+export function calculateShowFinance(
+  voucher: Pick<Voucher, 'items' | 'deposits' | 'crewPayouts' | 'expenses'>
+) {
+  const totals = calculateTotals(voucher)
+  const payouts = voucher.crewPayouts ?? []
+  const expenses = voucher.expenses ?? []
+
+  let crewCost = 0
+  let crewPaid = 0
+  for (const p of payouts) {
+    const amount =
+      Math.max(0, Math.round(p.fee || 0)) +
+      Math.max(0, Math.round(p.bonus || 0))
+    crewCost += amount
+    if (p.paid) crewPaid += amount
+  }
+  const crewUnpaid = Math.max(0, crewCost - crewPaid)
+
+  const expenseCost = expenses.reduce(
+    (sum, ex) => sum + Math.max(0, Math.round(ex.amount || 0)),
+    0
+  )
+
+  const totalCost = crewCost + expenseCost
+  const netProfit = totals.grandTotal - totalCost
+  const profitMargin =
+    totals.grandTotal > 0
+      ? Math.round((netProfit / totals.grandTotal) * 100)
+      : 0
+
+  return {
+    ...totals,
+    crewCost,
+    crewPaid,
+    crewUnpaid,
+    expenseCost,
+    totalCost,
+    netProfit,
+    profitMargin,
+  }
+}
+
 export function formatDateVN(dateStr: string): string {
   if (!dateStr) return '—'
   const parts = dateStr.split('-')

@@ -25,6 +25,26 @@ export interface TeamMember {
   role: string
   email: string
   phone?: string
+  defaultFee?: number // Cát-xê mặc định mỗi show (VNĐ)
+}
+
+export interface CrewPayout {
+  id: string
+  memberId?: string // Link to TeamMember.id (empty for external freelance CTV)
+  memberName: string
+  role: string
+  fee: number // Cát-xê chính (VNĐ)
+  bonus: number // Phụ cấp xăng xe / tăng ca (VNĐ)
+  paid: boolean
+  paidDate?: string // YYYY-MM-DD
+  note?: string
+}
+
+export interface ShowExpense {
+  id: string
+  category: string // 'Di chuyển' | 'In ấn' | 'Thiết bị' | 'Ăn uống' | 'Khác'
+  description: string
+  amount: number
 }
 
 export interface GoogleCalendarSettings {
@@ -101,6 +121,10 @@ export interface Voucher {
   // Deposit records (Cọc lần 1, Cọc lần 2, ...)
   deposits: DepositPayment[]
 
+  // Internal crew payroll & show expenses (not shown on customer voucher)
+  crewPayouts?: CrewPayout[]
+  expenses?: ShowExpense[]
+
   // Terms & internal note
   terms: string
   internalNote: string
@@ -135,4 +159,4 @@ export interface StudioSettings {
   googleCalendar: GoogleCalendarSettings
 }
 
-export type AppTab = 'editor' | 'vouchers' | 'schedule' | 'settings'
+export type AppTab = 'editor' | 'vouchers' | 'schedule' | 'payroll' | 'settings'
