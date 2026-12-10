@@ -418,6 +418,112 @@ export function downloadVoucherIcs(
   return fileName
 }
 
+export function downloadAllVouchersIcs(
+  vouchers: Voucher[],
+  settings: StudioSettings
+): { fileName: string; sessionCount: number; voucherCount: number } {
+  const nowUtc = new Date()
+    .toISOString()
+    .replace(/[-:]/g, '')
+    .replace(/\.\d{3}Z$/, 'Z')
+  const domain = `${(settings.brandSlug || 'kangphotos').replace(/[^a-z0-9]/gi, '').toLowerCase()}.studio`
+  const reminderMin = Math.max(5, settings.googleCalendar.reminderMinutes || 60)
+
+  const lines: string[] = [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    `PRODID:-//${settings.studioName || 'KangPhotos'}//Studio Schedule//VI`,
+    'CALSCALE:GREGORIAN',
+    'METHOD:PUBLISH',
+    `X-WR-CALNAME:${escapeIcsText(`${settings.studioName || 'KangPhotos'} — Lịch chụp`)}`,
+    `X-WR-TIMEZONE:${TIMEZONE}`,
+    'BEGIN:VTIMEZONE',
+    `TZID:${TIMEZONE}`,
+    'BEGIN:STANDARD',
+    'DTSTART:19700101T000000',
+    'TZOFFSETFROM:+0700',
+    'TZOFFSETTO:+0700',
+    'TZNAME:+07',
+    'END:STANDARD',
+    'END:VTIMEZONE',
+  ]
+
+  let sessionCount = 0
+  let voucherCount = 0
+
+  for (const voucher of vouchers) {
+    if (voucher.status === 'cancelled') continue
+    const dated = (voucher.sessions ?? []).filter((s) => Boolean(s.date))
+    if (dated.length === 0) continue
+    voucherCount += 1
+
+    voucher.sessions.forEach((session, idx) => {
+      if (!session.date) return
+      sessionCount += 1
+      const { date, startHHMM, endHHMM } = getSessionStartEnd(session)
+      const attendees = getSessionAttendees(voucher, session, settings)
+      const uid = `${voucher.id}-${session.id}@${domain}`
+
+      lines.push('BEGIN:VEVENT')
+      lines.push(`UID:${uid}`)
+      lines.push(`DTSTAMP:${nowUtc}`)
+      lines.push(`DTSTART;TZID=${TIMEZONE}:${toCompactDateTime(date, startHHMM)}`)
+      lines.push(`DTEND;TZID=${TIMEZONE}:${toCompactDateTime(date, endHHMM)}`)
+      lines.push(
+        `SUMMARY:${escapeIcsText(buildEventTitle(voucher, session, settings))}`
+      )
+      if (session.location.trim()) {
+        lines.push(`LOCATION:${escapeIcsText(session.location.trim())}`)
+      }
+      lines.push(
+        `DESCRIPTION:${escapeIcsText(buildEventDescription(voucher, session, idx, settings))}`
+      )
+      if (isValidEmail(settings.email)) {
+        lines.push(
+          `ORGANIZER;CN="${escapeIcsText(settings.studioName || 'KangPhotos')}":mailto:${settings.email.trim()}`
+        )
+      }
+      for (const att of attendees) {
+        lines.push(
+          `ATTENDEE;CN="${escapeIcsText(att.displayName)}";ROLE=REQ-PARTICIPANT;RSVP=TRUE:mailto:${att.email}`
+        )
+      }
+      lines.push('BEGIN:VALARM')
+      lines.push('ACTION:DISPLAY')
+      lines.push(`TRIGGER:-PT${reminderMin}M`)
+      lines.push('DESCRIPTION:Nhắc lịch chụp KangPhotos')
+      lines.push('END:VALARM')
+      lines.push('END:VEVENT')
+    })
+  }
+
+  lines.push('END:VCALENDAR')
+
+  if (sessionCount === 0) {
+    throw new Error('Chưa có buổi chụp nào có ngày cụ thể để xuất tệp lịch .ics.')
+  }
+
+  const today = new Date().toISOString().slice(0, 10)
+  const slug = (settings.brandSlug || 'kangphotos')
+    .replace(/[^a-z0-9-_]/gi, '')
+    .toLowerCase()
+  const fileName = `${slug}_tat-ca-lich_${today}.ics`
+
+  const blob = new Blob([lines.join('\r\n')], {
+    type: 'text/calendar;charset=utf-8',
+  })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = fileName
+  document.body.appendChild(link)
+  link.click()
+  document.body.removeChild(link)
+  URL.revokeObjectURL(url)
+
+  return { fileName, sessionCount, voucherCount }
+}
+
 function buildSchedulePlainBody(
   voucher: Voucher,
   settings: StudioSettings,
@@ -824,6 +930,210 @@ export async function syncVoucherToGoogleCalendar(
     updatedSessions,
     createdCount,
     updatedCount,
+    notifiedEmailCount: notifiedSet.size,
+  }
+}
+
+export interface BulkGoogleSyncProgress {
+  done: number
+  total: number
+  currentLabel: string
+}
+
+export interface BulkGoogleSyncResult {
+  updatedVouchers: Voucher[]
+  createdCount: number
+  updatedCount: number
+  totalSessions: number
+  voucherCount: number
+  notifiedEmailCount: number
+}
+
+/**
+ * Bulk 1-click sync: pushes all active (non-cancelled) dated sessions across ALL vouchers
+ * directly to Google Calendar. Uses existing googleEventId to PATCH without duplicates,
+ * or POST to create new events, acquiring OAuth token once.
+ */
+export async function syncAllVouchersToGoogleCalendar(
+  vouchers: Voucher[],
+  settings: StudioSettings,
+  onProgress?: (progress: BulkGoogleSyncProgress) => void
+): Promise<BulkGoogleSyncResult> {
+  const { clientId, calendarId, sendUpdates, reminderMinutes } =
+    settings.googleCalendar
+
+  const totalSessions = vouchers.reduce((sum, v) => {
+    if (v.status === 'cancelled') return sum
+    return sum + (v.sessions ?? []).filter((s) => Boolean(s.date)).length
+  }, 0)
+
+  if (totalSessions === 0) {
+    throw new Error(
+      'Chưa có buổi chụp nào (có ngày cụ thể) trong các phiếu đang hoạt động để đồng bộ lên Google Lịch.'
+    )
+  }
+
+  const token = await requestGoogleAccessToken(clientId, [CALENDAR_SCOPE])
+  const targetCalendar = encodeURIComponent((calendarId || 'primary').trim())
+  const updateMode = encodeURIComponent(sendUpdates || 'all')
+
+  let done = 0
+  let createdCount = 0
+  let updatedCount = 0
+  let voucherCount = 0
+  const notifiedSet = new Set<string>()
+  const nowIso = new Date().toISOString()
+
+  const updatedVouchers: Voucher[] = []
+
+  for (const voucher of vouchers) {
+    if (voucher.status === 'cancelled') {
+      updatedVouchers.push(voucher)
+      continue
+    }
+
+    const datedCount = (voucher.sessions ?? []).filter((s) =>
+      Boolean(s.date)
+    ).length
+    if (datedCount === 0) {
+      updatedVouchers.push(voucher)
+      continue
+    }
+
+    voucherCount += 1
+    const nextSessions: ShootSession[] = []
+
+    for (let idx = 0; idx < voucher.sessions.length; idx++) {
+      const session = voucher.sessions[idx]
+      if (!session.date) {
+        nextSessions.push(session)
+        continue
+      }
+
+      onProgress?.({
+        done,
+        total: totalSessions,
+        currentLabel: `${voucher.customerName || voucher.code} · ${session.title || `Buổi ${idx + 1}`}`,
+      })
+
+      const { date, startHHMM, endHHMM } = getSessionStartEnd(session)
+      const attendees = getSessionAttendees(voucher, session, settings)
+      for (const a of attendees) notifiedSet.add(a.email.toLowerCase())
+
+      const eventBody = {
+        summary: buildEventTitle(voucher, session, settings),
+        location: session.location.trim() || undefined,
+        description: buildEventDescription(voucher, session, idx, settings),
+        start: {
+          dateTime: `${date}T${startHHMM}:00${TZ_OFFSET}`,
+          timeZone: TIMEZONE,
+        },
+        end: {
+          dateTime: `${date}T${endHHMM}:00${TZ_OFFSET}`,
+          timeZone: TIMEZONE,
+        },
+        attendees: attendees.map((a) => ({
+          email: a.email,
+          displayName: a.displayName,
+        })),
+        reminders: {
+          useDefault: false,
+          overrides: [
+            { method: 'email', minutes: 24 * 60 },
+            { method: 'popup', minutes: Math.max(5, reminderMinutes || 60) },
+          ],
+        },
+      }
+
+      let response: Response | null = null
+      let wasUpdate = false
+
+      if (session.googleEventId) {
+        const patchUrl = `https://www.googleapis.com/calendar/v3/calendars/${targetCalendar}/events/${encodeURIComponent(session.googleEventId)}?sendUpdates=${updateMode}`
+        const patchRes = await fetch(patchUrl, {
+          method: 'PATCH',
+          headers: {
+            Authorization: `Bearer ${token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify(eventBody),
+        })
+        if (patchRes.ok) {
+          response = patchRes
+          wasUpdate = true
+        } else if (patchRes.status !== 404 && patchRes.status !== 410) {
+          if (patchRes.status === 401) cachedToken = null
+          const errJson = await patchRes.json().catch(() => ({}))
+          const msg =
+            (errJson as { error?: { message?: string } }).error?.message ||
+            `HTTP ${patchRes.status}`
+          throw new Error(`Lỗi cập nhật Google Calendar: ${msg}`)
+        }
+      }
+
+      if (!response) {
+        const createUrl = `https://www.googleapis.com/calendar/v3/calendars/${targetCalendar}/events?sendUpdates=${updateMode}`
+        const createRes = await fetch(createUrl, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify(eventBody),
+        })
+        if (!createRes.ok) {
+          if (createRes.status === 401) cachedToken = null
+          const errJson = await createRes.json().catch(() => ({}))
+          const msg =
+            (errJson as { error?: { message?: string } }).error?.message ||
+            `HTTP ${createRes.status}`
+          throw new Error(`Lỗi tạo sự kiện Google Calendar: ${msg}`)
+        }
+        response = createRes
+      }
+
+      const savedEvent = (await response.json()) as {
+        id?: string
+        htmlLink?: string
+        attendees?: Array<{
+          email?: string
+          displayName?: string
+          responseStatus?: string
+        }>
+      }
+
+      if (wasUpdate) updatedCount += 1
+      else createdCount += 1
+      done += 1
+
+      onProgress?.({
+        done,
+        total: totalSessions,
+        currentLabel: `${voucher.customerName || voucher.code} · ${session.title || `Buổi ${idx + 1}`}`,
+      })
+
+      nextSessions.push({
+        ...session,
+        googleEventId: savedEvent.id || session.googleEventId,
+        googleEventUrl: savedEvent.htmlLink || session.googleEventUrl,
+        googleSyncedAt: nowIso,
+        attendeeResponses: parseGoogleAttendees(savedEvent.attendees),
+      })
+    }
+
+    updatedVouchers.push({
+      ...voucher,
+      sessions: nextSessions,
+      updatedAt: nowIso,
+    })
+  }
+
+  return {
+    updatedVouchers,
+    createdCount,
+    updatedCount,
+    totalSessions: done,
+    voucherCount,
     notifiedEmailCount: notifiedSet.size,
   }
 }

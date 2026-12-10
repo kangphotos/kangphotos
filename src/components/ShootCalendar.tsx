@@ -6,8 +6,10 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
+  Download,
   MapPin,
   Phone,
+  RefreshCw,
   Users,
 } from 'lucide-react'
 import type { ShootSession, StudioSettings, Voucher } from '../types/studio'
@@ -29,9 +31,13 @@ import {
 interface ShootCalendarProps {
   vouchers: Voucher[]
   settings: StudioSettings
+  isBulkCalendarSyncing: boolean
+  bulkCalendarProgress: { done: number; total: number } | null
   onEditVoucher: (voucher: Voucher) => void
   onCreateForDate: (dateISO: string) => void
   onOpenCalendarSync: (voucher: Voucher) => void
+  onSyncAllToGoogleCalendar: () => void
+  onDownloadAllIcs: () => void
 }
 
 interface CalendarSessionItem {
@@ -49,9 +55,13 @@ function toISO(year: number, monthIndex: number, day: number): string {
 export function ShootCalendar({
   vouchers,
   settings,
+  isBulkCalendarSyncing,
+  bulkCalendarProgress,
   onEditVoucher,
   onCreateForDate,
   onOpenCalendarSync,
+  onSyncAllToGoogleCalendar,
+  onDownloadAllIcs,
 }: ShootCalendarProps) {
   const todayISO = getTodayISO()
   const now = new Date(`${todayISO}T00:00:00`)
@@ -59,6 +69,20 @@ export function ShootCalendar({
   const [viewYear, setViewYear] = useState(now.getFullYear())
   const [viewMonth, setViewMonth] = useState(now.getMonth())
   const [selectedDate, setSelectedDate] = useState(todayISO)
+
+  const syncStats = useMemo(() => {
+    let total = 0
+    let synced = 0
+    for (const v of vouchers) {
+      if (v.status === 'cancelled') continue
+      for (const s of v.sessions) {
+        if (!s.date) continue
+        total += 1
+        if (s.googleEventId) synced += 1
+      }
+    }
+    return { total, synced, unsynced: Math.max(0, total - synced) }
+  }, [vouchers])
 
   const sessionsByDate = useMemo(() => {
     const map = new Map<string, CalendarSessionItem[]>()
@@ -182,17 +206,55 @@ export function ShootCalendar({
         <div>
           <h1 className="page-title">Lịch Chụp Studio</h1>
           <p className="page-subtitle">
-            Hiển thị từng buổi chụp từ tất cả phiếu xác nhận — theo dõi ekip phụ trách và gửi nhanh lịch qua Google Calendar.
+            Hiển thị từng buổi chụp từ tất cả phiếu xác nhận — theo dõi ekip phụ trách và đồng bộ hàng loạt lên Google Calendar.
           </p>
         </div>
-        <button
-          type="button"
-          className="btn btn-primary"
-          onClick={() => onCreateForDate(selectedDate)}
-        >
-          <CalendarPlus size={16} />
-          <span>Đặt lịch ngày {formatDateVN(selectedDate)}</span>
-        </button>
+        <div className="header-actions-group">
+          <button
+            type="button"
+            id="btn-sync-all-gcal"
+            className="btn btn-accent"
+            disabled={isBulkCalendarSyncing || syncStats.total === 0}
+            onClick={onSyncAllToGoogleCalendar}
+            title={
+              syncStats.total === 0
+                ? 'Chưa có buổi chụp nào có ngày cụ thể'
+                : `Đồng bộ toàn bộ ${syncStats.total} buổi (${syncStats.unsynced} chưa đồng bộ, ${syncStats.synced} đã đồng bộ — tự cập nhật không trùng lặp) lên thẳng Google Lịch`
+            }
+          >
+            {isBulkCalendarSyncing ? (
+              <RefreshCw size={16} className="spin-icon" />
+            ) : (
+              <CalendarCheck2 size={16} />
+            )}
+            <span>
+              {isBulkCalendarSyncing
+                ? bulkCalendarProgress
+                  ? `Đang đồng bộ ${bulkCalendarProgress.done}/${bulkCalendarProgress.total} buổi...`
+                  : 'Đang đồng bộ Google Lịch...'
+                : `Đồng bộ tất cả lên GG Lịch (${syncStats.total})`}
+            </span>
+          </button>
+          <button
+            type="button"
+            id="btn-download-all-ics"
+            className="btn btn-ghost"
+            disabled={syncStats.total === 0}
+            onClick={onDownloadAllIcs}
+            title="Tải 1 tệp .ics gộp tất cả buổi chụp để nhập nhanh vào Google Lịch (không cần Client ID)"
+          >
+            <Download size={15} />
+            <span>Tải .ics tất cả</span>
+          </button>
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => onCreateForDate(selectedDate)}
+          >
+            <CalendarPlus size={16} />
+            <span>Đặt lịch ngày {formatDateVN(selectedDate)}</span>
+          </button>
+        </div>
       </div>
 
       <div className="calendar-layout">

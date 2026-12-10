@@ -34,6 +34,10 @@ import type {
 import { exportVoucherToPng, triggerPrintPdf } from './utils/export'
 import { generateId, generateVoucherCode, getTodayISO } from './utils/format'
 import {
+  downloadAllVouchersIcs,
+  syncAllVouchersToGoogleCalendar,
+} from './utils/googleCalendar'
+import {
   type DriveSyncMode,
   syncWithGoogleDrive,
 } from './utils/googleDriveSync'
@@ -139,6 +143,11 @@ export function App() {
   })
   const [isExportingPng, setIsExportingPng] = useState(false)
   const [isDriveSyncing, setIsDriveSyncing] = useState(false)
+  const [isBulkCalendarSyncing, setIsBulkCalendarSyncing] = useState(false)
+  const [bulkCalendarProgress, setBulkCalendarProgress] = useState<{
+    done: number
+    total: number
+  } | null>(null)
   const [realtimeStatus, setRealtimeStatus] =
     useState<RealtimeConnectionStatus>('idle')
   const [exportVoucherTarget, setExportVoucherTarget] = useState<Voucher | null>(
@@ -162,6 +171,7 @@ export function App() {
 
   const hiddenExportRef = useRef<HTMLDivElement | null>(null)
   const driveSyncingRef = useRef(false)
+  const bulkCalendarSyncingRef = useRef(false)
   const clientInstanceIdRef = useRef<string>(generateId())
 
   const addToast = useCallback(
@@ -863,6 +873,83 @@ export function App() {
     [activeVoucher.id, addToast]
   )
 
+  const handleSyncAllToGoogleCalendar = useCallback(async () => {
+    if (bulkCalendarSyncingRef.current) return
+    const clientId = settings.googleCalendar.clientId.trim()
+    if (!clientId) {
+      setActiveTab('settings')
+      addToast(
+        'Nhập Google OAuth Client ID trong mục "Liên kết Google" ở Cài đặt để đẩy thẳng toàn bộ lịch lên Google Lịch (hoặc dùng nút "Tải .ics tất cả" trong tab Lịch chụp).',
+        'info'
+      )
+      return
+    }
+
+    bulkCalendarSyncingRef.current = true
+    setIsBulkCalendarSyncing(true)
+    setBulkCalendarProgress(null)
+    try {
+      const result = await syncAllVouchersToGoogleCalendar(
+        vouchers,
+        settings,
+        (progress) => {
+          setBulkCalendarProgress({
+            done: progress.done,
+            total: progress.total,
+          })
+        }
+      )
+
+      setVouchers(result.updatedVouchers)
+      setActiveVoucher((curr) => {
+        const updated = result.updatedVouchers.find((v) => v.id === curr.id)
+        return updated ?? curr
+      })
+      setSyncMeta((prev) => ({ ...prev, hasUserEdited: true }))
+
+      const detailParts: string[] = []
+      if (result.createdCount > 0) {
+        detailParts.push(`${result.createdCount} tạo mới`)
+      }
+      if (result.updatedCount > 0) {
+        detailParts.push(`${result.updatedCount} cập nhật`)
+      }
+      const emailPart =
+        result.notifiedEmailCount > 0
+          ? ` · gửi lời mời tới ${result.notifiedEmailCount} email ekip`
+          : ''
+      addToast(
+        `Đã đồng bộ ${result.totalSessions} buổi từ ${result.voucherCount} phiếu lên Google Lịch (${detailParts.join(', ')})${emailPart}!`
+      )
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Không thể đồng bộ tất cả lịch lên Google Lịch.'
+      addToast(msg, 'error')
+    } finally {
+      bulkCalendarSyncingRef.current = false
+      setIsBulkCalendarSyncing(false)
+      setBulkCalendarProgress(null)
+    }
+  }, [vouchers, settings, addToast])
+
+  const handleDownloadAllIcs = useCallback(() => {
+    try {
+      const { fileName, sessionCount, voucherCount } = downloadAllVouchersIcs(
+        vouchers,
+        settings
+      )
+      addToast(
+        `Đã tải ${fileName} (${sessionCount} buổi từ ${voucherCount} phiếu) — mở Google Calendar → Nhập tệp .ics để thêm 1 lần!`
+      )
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Không thể xuất tệp lịch .ics.'
+      addToast(msg, 'error')
+    }
+  }, [vouchers, settings, addToast])
+
   const hasRoomSync = Boolean(roomDbUrl && roomCodeClean.length >= 6)
   const hasClientId = Boolean(settings.googleCalendar.clientId.trim())
   const hasCloudSync = hasRoomSync || hasClientId
@@ -978,6 +1065,8 @@ export function App() {
               settings={settings}
               syncMeta={syncMeta}
               isDriveSyncing={isDriveSyncing}
+              isBulkCalendarSyncing={isBulkCalendarSyncing}
+              bulkCalendarProgress={bulkCalendarProgress}
               realtimeStatus={displayRealtimeStatus}
               isStandalone={isStandalone}
               canNativeInstall={Boolean(deferredInstallPrompt)}
@@ -986,6 +1075,9 @@ export function App() {
               onEditVoucher={handleEditVoucher}
               onOpenSmartImport={() => setSmartImportOpen(true)}
               onOpenCalendarSync={(v) => setCalendarModalTargetId(v.id)}
+              onSyncAllToGoogleCalendar={() =>
+                void handleSyncAllToGoogleCalendar()
+              }
               onDriveSync={() => void handleDriveSync('merge')}
               onOpenPwaInstall={() => setPwaModalOpen(true)}
             />
@@ -1012,6 +1104,8 @@ export function App() {
           {activeTab === 'vouchers' && (
             <VoucherList
               vouchers={vouchers}
+              isBulkCalendarSyncing={isBulkCalendarSyncing}
+              bulkCalendarProgress={bulkCalendarProgress}
               onCreateNew={() => handleCreateNewVoucher()}
               onOpenSmartImport={() => setSmartImportOpen(true)}
               onEdit={handleEditVoucher}
@@ -1021,6 +1115,9 @@ export function App() {
               onQuickExportPng={handleQuickExportPng}
               onQuickPrintPdf={handlePrintPdf}
               onOpenCalendarSync={(v) => setCalendarModalTargetId(v.id)}
+              onSyncAllToGoogleCalendar={() =>
+                void handleSyncAllToGoogleCalendar()
+              }
               onExportBackup={handleExportBackup}
               onImportBackup={handleImportBackup}
             />
@@ -1030,9 +1127,15 @@ export function App() {
             <ShootCalendar
               vouchers={vouchers}
               settings={settings}
+              isBulkCalendarSyncing={isBulkCalendarSyncing}
+              bulkCalendarProgress={bulkCalendarProgress}
               onEditVoucher={handleEditVoucher}
               onCreateForDate={(dateISO) => handleCreateNewVoucher(dateISO)}
               onOpenCalendarSync={(v) => setCalendarModalTargetId(v.id)}
+              onSyncAllToGoogleCalendar={() =>
+                void handleSyncAllToGoogleCalendar()
+              }
+              onDownloadAllIcs={handleDownloadAllIcs}
             />
           )}
 

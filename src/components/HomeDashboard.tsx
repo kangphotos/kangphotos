@@ -8,6 +8,7 @@ import {
   FilePlus2,
   FileSpreadsheet,
   PenSquare,
+  RefreshCw,
   Settings,
   Smartphone,
   Sparkles,
@@ -42,6 +43,8 @@ interface HomeDashboardProps {
   settings: StudioSettings
   syncMeta: LocalSyncMeta
   isDriveSyncing: boolean
+  isBulkCalendarSyncing: boolean
+  bulkCalendarProgress: { done: number; total: number } | null
   realtimeStatus: RealtimeConnectionStatus
   isStandalone: boolean
   canNativeInstall: boolean
@@ -50,6 +53,7 @@ interface HomeDashboardProps {
   onEditVoucher: (voucher: Voucher) => void
   onOpenSmartImport: () => void
   onOpenCalendarSync: (voucher: Voucher) => void
+  onSyncAllToGoogleCalendar: () => void
   onDriveSync: () => void
   onOpenPwaInstall: () => void
 }
@@ -71,6 +75,8 @@ export function HomeDashboard({
   settings,
   syncMeta,
   isDriveSyncing,
+  isBulkCalendarSyncing,
+  bulkCalendarProgress,
   realtimeStatus,
   isStandalone,
   canNativeInstall,
@@ -79,6 +85,7 @@ export function HomeDashboard({
   onEditVoucher,
   onOpenSmartImport,
   onOpenCalendarSync,
+  onSyncAllToGoogleCalendar,
   onDriveSync,
   onOpenPwaInstall,
 }: HomeDashboardProps) {
@@ -90,6 +97,7 @@ export function HomeDashboard({
     let totalRemaining = 0
     let monthNetProfit = 0
     let monthCrewUnpaid = 0
+    let totalActiveSessions = 0
 
     const upcomingSessions: Array<{
       voucher: Voucher
@@ -114,8 +122,11 @@ export function HomeDashboard({
       }
 
       for (const s of v.sessions) {
-        if (s.date && s.date >= todayISO) {
-          upcomingSessions.push({ voucher: v, session: s })
+        if (s.date) {
+          totalActiveSessions += 1
+          if (s.date >= todayISO) {
+            upcomingSessions.push({ voucher: v, session: s })
+          }
         }
       }
     }
@@ -140,6 +151,7 @@ export function HomeDashboard({
       totalRemaining,
       monthNetProfit,
       monthCrewUnpaid,
+      totalActiveSessions,
       upcomingSessions,
       recentVouchers,
     }
@@ -192,6 +204,27 @@ export function HomeDashboard({
           >
             <Sparkles size={16} />
             <span>Nhập nhanh từ Zalo</span>
+          </button>
+          <button
+            type="button"
+            id="btn-home-sync-all-gcal"
+            className="btn btn-outline"
+            disabled={isBulkCalendarSyncing || overview.totalActiveSessions === 0}
+            onClick={onSyncAllToGoogleCalendar}
+            title="Đồng bộ tất cả buổi chụp từ tất cả phiếu lên thẳng Google Lịch (tự cập nhật, không trùng lặp)"
+          >
+            {isBulkCalendarSyncing ? (
+              <RefreshCw size={15} className="spin-icon" />
+            ) : (
+              <CalendarCheck2 size={15} />
+            )}
+            <span>
+              {isBulkCalendarSyncing
+                ? bulkCalendarProgress
+                  ? `Đang đồng bộ ${bulkCalendarProgress.done}/${bulkCalendarProgress.total}...`
+                  : 'Đang đồng bộ...'
+                : `Đồng bộ tất cả lên GG Lịch (${overview.totalActiveSessions})`}
+            </span>
           </button>
         </div>
       </section>

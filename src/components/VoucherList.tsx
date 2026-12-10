@@ -8,6 +8,7 @@ import {
   FilePlus2,
   FileUp,
   Printer,
+  RefreshCw,
   Search,
   Sparkles,
   Trash2,
@@ -22,6 +23,8 @@ import {
 
 interface VoucherListProps {
   vouchers: Voucher[]
+  isBulkCalendarSyncing: boolean
+  bulkCalendarProgress: { done: number; total: number } | null
   onCreateNew: () => void
   onOpenSmartImport: () => void
   onEdit: (voucher: Voucher) => void
@@ -31,6 +34,7 @@ interface VoucherListProps {
   onQuickExportPng: (voucher: Voucher) => void
   onQuickPrintPdf: (voucher: Voucher) => void
   onOpenCalendarSync: (voucher: Voucher) => void
+  onSyncAllToGoogleCalendar: () => void
   onExportBackup: () => void
   onImportBackup: (file: File) => void
 }
@@ -46,6 +50,8 @@ const FILTER_OPTIONS: Array<{ value: 'all' | VoucherStatus; label: string }> = [
 
 export function VoucherList({
   vouchers,
+  isBulkCalendarSyncing,
+  bulkCalendarProgress,
   onCreateNew,
   onOpenSmartImport,
   onEdit,
@@ -55,6 +61,7 @@ export function VoucherList({
   onQuickExportPng,
   onQuickPrintPdf,
   onOpenCalendarSync,
+  onSyncAllToGoogleCalendar,
   onExportBackup,
   onImportBackup,
 }: VoucherListProps) {
@@ -116,6 +123,27 @@ export function VoucherList({
           </p>
         </div>
         <div className="header-actions-group">
+          <button
+            type="button"
+            id="btn-list-sync-all-gcal"
+            className="btn btn-soft"
+            disabled={isBulkCalendarSyncing || stats.activeCount === 0}
+            onClick={onSyncAllToGoogleCalendar}
+            title="Đồng bộ tất cả các buổi chụp từ mọi phiếu đang hoạt động lên thẳng Google Lịch"
+          >
+            {isBulkCalendarSyncing ? (
+              <RefreshCw size={15} className="spin-icon" />
+            ) : (
+              <CalendarCheck2 size={15} />
+            )}
+            <span>
+              {isBulkCalendarSyncing
+                ? bulkCalendarProgress
+                  ? `Đang đồng bộ ${bulkCalendarProgress.done}/${bulkCalendarProgress.total}...`
+                  : 'Đang đồng bộ...'
+                : 'Đồng bộ tất cả lên GG Lịch'}
+            </span>
+          </button>
           <button
             type="button"
             className="btn btn-ghost"
