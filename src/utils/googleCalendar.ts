@@ -1,6 +1,7 @@
 import type {
   AttendeeResponse,
   AttendeeRsvpStatus,
+  GoogleCalendarSettings,
   ShootSession,
   StudioSettings,
   TeamMember,
@@ -16,6 +17,68 @@ export const GMAIL_SEND_SCOPE = 'https://www.googleapis.com/auth/gmail.send'
 export const DRIVE_APPDATA_SCOPE =
   'https://www.googleapis.com/auth/drive.appdata'
 const GIS_SCRIPT_SRC = 'https://accounts.google.com/gsi/client'
+
+export interface GoogleCalendarColorOption {
+  id: string // '' for default calendar color, or '1'..'11'
+  label: string
+  hex: string
+}
+
+export const GOOGLE_CALENDAR_COLORS: GoogleCalendarColorOption[] = [
+  { id: '', label: 'Mặc định', hex: '#4285F4' },
+  { id: '11', label: 'Cà chua', hex: '#D50000' },
+  { id: '6', label: 'Quýt', hex: '#F4511E' },
+  { id: '4', label: 'Hồng hạc', hex: '#E67C73' },
+  { id: '5', label: 'Chuối', hex: '#F6BF26' },
+  { id: '2', label: 'Xô thơm', hex: '#33B679' },
+  { id: '10', label: 'Húng quế', hex: '#0B8043' },
+  { id: '7', label: 'Con công', hex: '#039BE5' },
+  { id: '9', label: 'Việt quất', hex: '#3F51B5' },
+  { id: '1', label: 'Hoa oải hương', hex: '#7986CB' },
+  { id: '3', label: 'Nho', hex: '#8E24AA' },
+  { id: '8', label: 'Than chì', hex: '#616161' },
+]
+
+function parseTimeToMinutes(hhmm?: string, fallbackMinutes = 720): number {
+  const clean = (hhmm || '').trim()
+  const match = clean.match(/^(\d{1,2}):(\d{2})$/)
+  if (!match) return fallbackMinutes
+  const h = Number.parseInt(match[1], 10)
+  const m = Number.parseInt(match[2], 10)
+  if (Number.isNaN(h) || Number.isNaN(m)) return fallbackMinutes
+  return h * 60 + m
+}
+
+/**
+ * Resolves the Google Calendar event colorId based on session start time.
+ * Default rule: startTime >= 12:00 -> '11' (Cà chua / Tomato), startTime < 12:00 -> null (Mặc định).
+ */
+export function resolveSessionGoogleColor(
+  startTime: string | undefined,
+  gc: Partial<GoogleCalendarSettings> | undefined
+): { colorId: string | null; label: string; hex: string } {
+  const autoEnabled = gc?.autoColorByTime ?? true
+  if (!autoEnabled) {
+    return { colorId: null, label: 'Mặc định', hex: '#4285F4' }
+  }
+
+  const splitMinutes = parseTimeToMinutes(gc?.afternoonSplitTime || '12:00', 720)
+  const startMinutes = parseTimeToMinutes(startTime, 480) // fallback 08:00
+  const chosenId =
+    startMinutes >= splitMinutes
+      ? (gc?.afternoonColorId ?? '11').trim()
+      : (gc?.morningColorId ?? '').trim()
+
+  const found =
+    GOOGLE_CALENDAR_COLORS.find((c) => c.id === chosenId) ??
+    GOOGLE_CALENDAR_COLORS[0]
+
+  return {
+    colorId: found.id || null,
+    label: found.label,
+    hex: found.hex,
+  }
+}
 
 export const RSVP_META: Record<
   AttendeeRsvpStatus,
@@ -830,8 +893,12 @@ export async function syncVoucherToGoogleCalendar(
     const { date, startHHMM, endHHMM } = getSessionStartEnd(session)
     const attendees = getSessionAttendees(voucher, session, settings)
     for (const a of attendees) notifiedSet.add(a.email.toLowerCase())
+    const resolvedColor = resolveSessionGoogleColor(
+      startHHMM,
+      settings.googleCalendar
+    )
 
-    const eventBody = {
+    const baseEventBody = {
       summary: buildEventTitle(voucher, session, settings),
       location: session.location.trim() || undefined,
       description: buildEventDescription(voucher, session, idx, settings),
@@ -861,13 +928,16 @@ export async function syncVoucherToGoogleCalendar(
 
     if (session.googleEventId) {
       const patchUrl = `https://www.googleapis.com/calendar/v3/calendars/${targetCalendar}/events/${encodeURIComponent(session.googleEventId)}?sendUpdates=${updateMode}`
+      const patchBody = settings.googleCalendar.autoColorByTime
+        ? { ...baseEventBody, colorId: resolvedColor.colorId }
+        : baseEventBody
       const patchRes = await fetch(patchUrl, {
         method: 'PATCH',
         headers: {
           Authorization: `Bearer ${token}`,
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify(eventBody),
+        body: JSON.stringify(patchBody),
       })
       if (patchRes.ok) {
         response = patchRes
@@ -883,13 +953,16 @@ export async function syncVoucherToGoogleCalendar(
 
     if (!response) {
       const createUrl = `https://www.googleapis.com/calendar/v3/calendars/${targetCalendar}/events?sendUpdates=${updateMode}`
+      const createBody = resolvedColor.colorId
+        ? { ...baseEventBody, colorId: resolvedColor.colorId }
+        : baseEventBody
       const createRes = await fetch(createUrl, {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${token}`,
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify(eventBody),
+        body: JSON.stringify(createBody),
       })
       if (!createRes.ok) {
         if (createRes.status === 401) {
@@ -1019,8 +1092,12 @@ export async function syncAllVouchersToGoogleCalendar(
       const { date, startHHMM, endHHMM } = getSessionStartEnd(session)
       const attendees = getSessionAttendees(voucher, session, settings)
       for (const a of attendees) notifiedSet.add(a.email.toLowerCase())
+      const resolvedColor = resolveSessionGoogleColor(
+        startHHMM,
+        settings.googleCalendar
+      )
 
-      const eventBody = {
+      const baseEventBody = {
         summary: buildEventTitle(voucher, session, settings),
         location: session.location.trim() || undefined,
         description: buildEventDescription(voucher, session, idx, settings),
@@ -1050,13 +1127,16 @@ export async function syncAllVouchersToGoogleCalendar(
 
       if (session.googleEventId) {
         const patchUrl = `https://www.googleapis.com/calendar/v3/calendars/${targetCalendar}/events/${encodeURIComponent(session.googleEventId)}?sendUpdates=${updateMode}`
+        const patchBody = settings.googleCalendar.autoColorByTime
+          ? { ...baseEventBody, colorId: resolvedColor.colorId }
+          : baseEventBody
         const patchRes = await fetch(patchUrl, {
           method: 'PATCH',
           headers: {
             Authorization: `Bearer ${token}`,
             'Content-Type': 'application/json',
           },
-          body: JSON.stringify(eventBody),
+          body: JSON.stringify(patchBody),
         })
         if (patchRes.ok) {
           response = patchRes
@@ -1073,13 +1153,16 @@ export async function syncAllVouchersToGoogleCalendar(
 
       if (!response) {
         const createUrl = `https://www.googleapis.com/calendar/v3/calendars/${targetCalendar}/events?sendUpdates=${updateMode}`
+        const createBody = resolvedColor.colorId
+          ? { ...baseEventBody, colorId: resolvedColor.colorId }
+          : baseEventBody
         const createRes = await fetch(createUrl, {
           method: 'POST',
           headers: {
             Authorization: `Bearer ${token}`,
             'Content-Type': 'application/json',
           },
-          body: JSON.stringify(eventBody),
+          body: JSON.stringify(createBody),
         })
         if (!createRes.ok) {
           if (createRes.status === 401) cachedToken = null

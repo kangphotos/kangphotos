@@ -54,6 +54,10 @@ export interface GoogleCalendarSettings {
   reminderMinutes: number
   includeCustomerEmail: boolean
   autoSyncDrive: boolean
+  autoColorByTime: boolean // Auto-set Google Calendar event colorId by session start time
+  afternoonSplitTime: string // HH:mm threshold (default '12:00')
+  morningColorId: string // Google Calendar colorId for sessions < threshold ('' = Default)
+  afternoonColorId: string // Google Calendar colorId for sessions >= threshold ('11' = Tomato / Cà chua)
 }
 
 export interface RealtimeRoomSettings {

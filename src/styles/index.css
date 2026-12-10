@@ -3934,6 +3934,51 @@ a {
   border-color: #fecaca;
 }
 
+.gcal-color-rules-box {
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-sm);
+  padding: 11px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.gcal-color-select-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.gcal-color-select-wrap select {
+  flex: 1;
+  min-width: 0;
+}
+
+.gcal-color-dot {
+  display: inline-block;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  border: 1px solid rgba(0, 0, 0, 0.14);
+}
+
+.gcal-color-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: 8px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: #ffffff;
+  border: 1px solid var(--border-hairline);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+  vertical-align: middle;
+}
+
 /* ==========================================================================
    ANNUAL 12-MONTH REVENUE & PROFIT CHART (PAYROLL & PROFIT TAB)
    ========================================================================== */

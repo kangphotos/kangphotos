@@ -31,6 +31,7 @@ import {
   getSessionAttendees,
   hasActiveGoogleSession,
   refreshVoucherRsvpStatuses,
+  resolveSessionGoogleColor,
   RSVP_META,
   sendGmailScheduleInvites,
   syncVoucherToGoogleCalendar,
@@ -468,6 +469,26 @@ export function CalendarSyncModal({
                               )}
                             </span>
                             {session.location ? ` · ${session.location}` : ''}
+                            {settings.googleCalendar.autoColorByTime &&
+                              (() => {
+                                const c = resolveSessionGoogleColor(
+                                  session.startTime,
+                                  settings.googleCalendar
+                                )
+                                return (
+                                  <span
+                                    className="gcal-color-chip"
+                                    title={`Màu sự kiện trên Google Lịch: ${c.label}`}
+                                  >
+                                    <span
+                                      className="gcal-color-dot"
+                                      style={{ background: c.hex }}
+                                      aria-hidden="true"
+                                    />
+                                    <span>Màu {c.label}</span>
+                                  </span>
+                                )
+                              })()}
                           </div>
                         </div>
 

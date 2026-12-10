@@ -37,6 +37,7 @@ import type {
 } from '../types/studio'
 import { formatVND, generateId } from '../utils/format'
 import {
+  GOOGLE_CALENDAR_COLORS,
   hasActiveGoogleSession,
   requestGoogleCalendarToken,
   signOutGoogleCalendar,
@@ -1005,6 +1006,104 @@ export function StudioSettingsView({
                   }
                 />
               </label>
+            </div>
+
+            <div className="gcal-color-rules-box" id="box-gcal-color-rules">
+              <label className="checkbox-row">
+                <input
+                  id="checkbox-gcal-auto-color"
+                  type="checkbox"
+                  checked={draft.googleCalendar.autoColorByTime}
+                  onChange={(e) =>
+                    updateGoogleField('autoColorByTime', e.target.checked)
+                  }
+                />
+                <span>
+                  <strong>Tự động đổi màu Google Lịch theo giờ bắt đầu</strong> (ví dụ: từ 12:00 dùng màu Cà chua, trước 12:00 để màu mặc định)
+                </span>
+              </label>
+
+              {draft.googleCalendar.autoColorByTime && (
+                <div className="form-grid-3">
+                  <label className="field field--compact">
+                    <span>Mốc giờ đổi màu</span>
+                    <input
+                      id="input-gcal-split-time"
+                      type="time"
+                      value={draft.googleCalendar.afternoonSplitTime || '12:00'}
+                      onChange={(e) =>
+                        updateGoogleField(
+                          'afternoonSplitTime',
+                          e.target.value || '12:00'
+                        )
+                      }
+                    />
+                  </label>
+
+                  <label className="field field--compact">
+                    <span>
+                      Trước {draft.googleCalendar.afternoonSplitTime || '12:00'} (Ca sáng)
+                    </span>
+                    <div className="gcal-color-select-wrap">
+                      <span
+                        className="gcal-color-dot"
+                        style={{
+                          background:
+                            GOOGLE_CALENDAR_COLORS.find(
+                              (c) => c.id === draft.googleCalendar.morningColorId
+                            )?.hex || '#4285F4',
+                        }}
+                        aria-hidden="true"
+                      />
+                      <select
+                        id="select-gcal-morning-color"
+                        value={draft.googleCalendar.morningColorId}
+                        onChange={(e) =>
+                          updateGoogleField('morningColorId', e.target.value)
+                        }
+                      >
+                        {GOOGLE_CALENDAR_COLORS.map((c) => (
+                          <option key={c.id || 'default'} value={c.id}>
+                            {c.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </label>
+
+                  <label className="field field--compact">
+                    <span>
+                      Từ {draft.googleCalendar.afternoonSplitTime || '12:00'} trở đi
+                    </span>
+                    <div className="gcal-color-select-wrap">
+                      <span
+                        className="gcal-color-dot"
+                        style={{
+                          background:
+                            GOOGLE_CALENDAR_COLORS.find(
+                              (c) =>
+                                c.id === draft.googleCalendar.afternoonColorId
+                            )?.hex || '#D50000',
+                        }}
+                        aria-hidden="true"
+                      />
+                      <select
+                        id="select-gcal-afternoon-color"
+                        value={draft.googleCalendar.afternoonColorId}
+                        onChange={(e) =>
+                          updateGoogleField('afternoonColorId', e.target.value)
+                        }
+                      >
+                        {GOOGLE_CALENDAR_COLORS.map((c) => (
+                          <option key={c.id || 'default'} value={c.id}>
+                            {c.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </label>
+                </div>
+              )}
             </div>
 
             <label className="checkbox-row">

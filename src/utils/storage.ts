@@ -20,6 +20,10 @@ export const DEFAULT_GOOGLE_CALENDAR_SETTINGS: GoogleCalendarSettings = {
   reminderMinutes: 60,
   includeCustomerEmail: false,
   autoSyncDrive: false,
+  autoColorByTime: true,
+  afternoonSplitTime: '12:00',
+  morningColorId: '',
+  afternoonColorId: '11',
 }
 
 export const DEFAULT_REALTIME_ROOM_SETTINGS: RealtimeRoomSettings = {
