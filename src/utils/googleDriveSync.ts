@@ -89,6 +89,30 @@ function hydrateSettings(
   return merged
 }
 
+function preserveGoogleEventLinks(winner: Voucher, loser: Voucher): Voucher {
+  const loserById = new Map(loser.sessions.map((s) => [s.id, s]))
+  let changed = false
+  const sessions = winner.sessions.map((s, idx) => {
+    if (s.googleEventId) return s
+    const match =
+      loserById.get(s.id) ||
+      (winner.sessions.length === loser.sessions.length
+        ? loser.sessions[idx]
+        : undefined)
+    if (!match?.googleEventId) return s
+    changed = true
+    return {
+      ...s,
+      googleEventId: match.googleEventId,
+      googleEventUrl: match.googleEventUrl,
+      googleSyncedAt: match.googleSyncedAt,
+      googleSyncFingerprint: match.googleSyncFingerprint,
+      attendeeResponses: match.attendeeResponses,
+    }
+  })
+  return changed ? { ...winner, sessions } : winner
+}
+
 /**
  * Deterministic two-way merge between local device and Google Drive cloud payload.
  * Respects per-voucher updatedAt timestamps and deletedVoucherIds tombstones.
@@ -172,10 +196,10 @@ export function mergeCloudPayloads(
       pulledCount += 1
     } else if (lv && rv) {
       if (rTs > lTs) {
-        mergedVouchers.push(rv)
+        mergedVouchers.push(preserveGoogleEventLinks(rv, lv))
         pulledCount += 1
       } else {
-        mergedVouchers.push(lv)
+        mergedVouchers.push(preserveGoogleEventLinks(lv, rv))
         if (lTs > rTs) pushedCount += 1
       }
     }

@@ -939,7 +939,7 @@ export function App() {
         detailParts.push(`${result.createdCount} tạo mới`)
       }
       if (result.updatedCount > 0) {
-        detailParts.push(`${result.updatedCount} cập nhật`)
+        detailParts.push(`${result.updatedCount} ghi đè lịch cũ`)
       }
       if (result.skippedUnchangedCount > 0) {
         detailParts.push(`bỏ qua ${result.skippedUnchangedCount} không đổi`)

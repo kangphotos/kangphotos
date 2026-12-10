@@ -681,6 +681,23 @@ export function applyDraftToVoucher(
   draft: ParsedVoucherDraft
 ): Voucher {
   const nowIso = new Date().toISOString()
+  const mergedSessions =
+    draft.sessions.length > 0
+      ? draft.sessions.map((draftSession, idx) => {
+          const prevSession = base.sessions[idx]
+          if (!prevSession) return draftSession
+          return {
+            ...draftSession,
+            id: prevSession.id,
+            googleEventId: prevSession.googleEventId,
+            googleEventUrl: prevSession.googleEventUrl,
+            googleSyncedAt: prevSession.googleSyncedAt,
+            googleSyncFingerprint: prevSession.googleSyncFingerprint,
+            attendeeResponses: prevSession.attendeeResponses,
+          }
+        })
+      : base.sessions
+
   return {
     ...base,
     updatedAt: nowIso,
@@ -690,7 +707,7 @@ export function applyDraftToVoucher(
     customerPhone: draft.customerPhone || base.customerPhone,
     customerEmail:
       draft.customerEmail !== undefined ? draft.customerEmail : base.customerEmail,
-    sessions: draft.sessions.length > 0 ? draft.sessions : base.sessions,
+    sessions: mergedSessions,
     items: draft.items.length > 0 ? draft.items : base.items,
     serviceDetails:
       draft.serviceDetails.length > 0

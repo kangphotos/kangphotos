@@ -156,7 +156,7 @@ export function CalendarSyncModal({
       onUpdateSessions(result.updatedSessions)
       const parts: string[] = []
       if (result.createdCount > 0) parts.push(`tạo mới ${result.createdCount}`)
-      if (result.updatedCount > 0) parts.push(`cập nhật ${result.updatedCount}`)
+      if (result.updatedCount > 0) parts.push(`ghi đè ${result.updatedCount} lịch cũ`)
       if (skippedCount > 0) parts.push(`bỏ qua ${skippedCount} không đổi`)
       const mailNote =
         result.notifiedEmailCount > 0 &&
@@ -536,26 +536,47 @@ export function CalendarSyncModal({
                         </div>
 
                         <div className="gcal-session-btns">
-                          <a
-                            href={templateUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="btn btn-primary btn-sm"
-                          >
-                            <ExternalLink size={14} />
-                            <span>Mở Google Lịch</span>
-                          </a>
+                          {session.googleEventUrl ? (
+                            <a
+                              href={session.googleEventUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="btn btn-outline btn-sm"
+                              title="Mở đúng sự kiện đã tạo trên Google Lịch (không tạo trùng)"
+                            >
+                              <ExternalLink size={14} />
+                              <span>Xem lịch cũ</span>
+                            </a>
+                          ) : (
+                            <a
+                              href={templateUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="btn btn-primary btn-sm"
+                            >
+                              <ExternalLink size={14} />
+                              <span>Mở Google Lịch</span>
+                            </a>
+                          )}
                           {hasClientId && (
                             <button
                               type="button"
-                              className="btn btn-soft btn-sm"
+                              className={`btn btn-sm ${session.googleEventId && isDirty ? 'btn-accent' : 'btn-soft'}`}
                               disabled={isSyncing}
                               onClick={() => handleApiSync([session.id])}
-                              title="Đồng bộ riêng buổi này qua Google API"
+                              title={
+                                session.googleEventId
+                                  ? 'Ghi đè thông tin mới trực tiếp vào lịch cũ trên Google Lịch (không tạo lịch mới)'
+                                  : 'Đồng bộ buổi này lên Google Lịch (tự tìm lịch cũ theo mã phiếu để ghi đè nếu đã có)'
+                              }
                             >
                               <RefreshCw size={13} />
                               <span>
-                                {session.googleEventId ? 'Cập nhật' : 'Sync'}
+                                {session.googleEventId
+                                  ? isDirty
+                                    ? 'Ghi đè lịch cũ'
+                                    : 'Ghi đè lại'
+                                  : 'Đồng bộ'}
                               </span>
                             </button>
                           )}

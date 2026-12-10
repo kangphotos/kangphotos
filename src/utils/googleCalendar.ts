@@ -855,6 +855,345 @@ function parseGoogleAttendees(
     })
 }
 
+export interface GoogleCalendarRemoteEvent {
+  id?: string
+  status?: string
+  htmlLink?: string
+  summary?: string
+  description?: string
+  iCalUID?: string
+  extendedProperties?: {
+    private?: Record<string, string>
+  }
+  attendees?: Array<{
+    email?: string
+    displayName?: string
+    responseStatus?: string
+  }>
+}
+
+/**
+ * Pure matcher that identifies the existing Google Calendar event belonging to a specific
+ * voucher session so updates ALWAYS overwrite the old event instead of creating duplicates.
+ */
+export function pickMatchingExistingCalendarEvent(
+  candidates: GoogleCalendarRemoteEvent[],
+  voucher: Voucher,
+  session: ShootSession,
+  sessionIndex: number,
+  claimedEventIds: Set<string>
+): GoogleCalendarRemoteEvent | null {
+  const active = candidates.filter(
+    (e) =>
+      Boolean(e.id) &&
+      e.status !== 'cancelled' &&
+      !claimedEventIds.has(e.id as string)
+  )
+  if (active.length === 0) return null
+
+  // 1. Exact KangPhotos sessionId tag
+  const bySessionId = active.find(
+    (e) => e.extendedProperties?.private?.kangphotosSessionId === session.id
+  )
+  if (bySessionId) return bySessionId
+
+  // 2. Exact KangPhotos voucherId + sessionIndex tag
+  const byVoucherAndIndex = active.find(
+    (e) =>
+      e.extendedProperties?.private?.kangphotosVoucherId === voucher.id &&
+      e.extendedProperties?.private?.kangphotosSessionIndex ===
+        String(sessionIndex)
+  )
+  if (byVoucherAndIndex) return byVoucherAndIndex
+
+  // 3. Exact .ics iCalUID match (events previously imported from .ics)
+  const expectedIcalUid = `kangphotos-${voucher.id}-${session.id}@kangphotos.studio`
+  const byIcalUid = active.find((e) => e.iCalUID === expectedIcalUid)
+  if (byIcalUid) return byIcalUid
+
+  // 4. Filter strictly to events belonging to this exact voucher (via tag or "Mã phiếu: <code>")
+  const cleanCode = voucher.code.trim()
+  const voucherEvents = active.filter((e) => {
+    const priv = e.extendedProperties?.private
+    if (priv?.kangphotosVoucherId === voucher.id) return true
+    if (cleanCode && priv?.kangphotosVoucherCode === cleanCode) return true
+    if (cleanCode && (e.description || '').includes(`Mã phiếu: ${cleanCode}`)) {
+      return true
+    }
+    return false
+  })
+  if (voucherEvents.length === 0) return null
+
+  // 4a. Match session slot header "Buổi <n>/" in description
+  const slotPrefix = `Buổi ${sessionIndex + 1}/`
+  const bySlot = voucherEvents.find((e) =>
+    (e.description || '').includes(slotPrefix)
+  )
+  if (bySlot) return bySlot
+
+  // 4b. Match session title in summary/description
+  const cleanTitle = session.title.trim().toLowerCase()
+  if (cleanTitle) {
+    const byTitle = voucherEvents.find(
+      (e) =>
+        (e.summary || '').toLowerCase().includes(cleanTitle) ||
+        (e.description || '').toLowerCase().includes(cleanTitle)
+    )
+    if (byTitle) return byTitle
+  }
+
+  // 4c. Single-session voucher or fallback unclaimed event for this voucher
+  if (voucher.sessions.length === 1 || voucherEvents.length === 1) {
+    return voucherEvents[0]
+  }
+
+  return voucherEvents[0]
+}
+
+async function queryCalendarEvents(
+  token: string,
+  targetCalendar: string,
+  queryParams: URLSearchParams
+): Promise<GoogleCalendarRemoteEvent[]> {
+  queryParams.set('showDeleted', 'false')
+  queryParams.set('singleEvents', 'false')
+  queryParams.set('maxResults', '25')
+  const url = `https://www.googleapis.com/calendar/v3/calendars/${targetCalendar}/events?${queryParams.toString()}`
+  const res = await fetch(url, {
+    method: 'GET',
+    headers: { Authorization: `Bearer ${token}` },
+  })
+  if (!res.ok) {
+    if (res.status === 401) cachedToken = null
+    return []
+  }
+  const data = (await res.json().catch(() => ({}))) as {
+    items?: GoogleCalendarRemoteEvent[]
+  }
+  return Array.isArray(data.items) ? data.items : []
+}
+
+async function findExistingGoogleCalendarEventId(params: {
+  token: string
+  targetCalendar: string
+  voucher: Voucher
+  session: ShootSession
+  sessionIndex: number
+  claimedEventIds: Set<string>
+}): Promise<string | null> {
+  const { token, targetCalendar, voucher, session, sessionIndex, claimedEventIds } =
+    params
+
+  // Step 1: Exact extendedProperties lookup by sessionId
+  const p1 = new URLSearchParams()
+  p1.set('privateExtendedProperty', `kangphotosSessionId=${session.id}`)
+  const m1 = pickMatchingExistingCalendarEvent(
+    await queryCalendarEvents(token, targetCalendar, p1),
+    voucher,
+    session,
+    sessionIndex,
+    claimedEventIds
+  )
+  if (m1?.id) return m1.id
+
+  // Step 2: Lookup by voucherId extendedProperty
+  const p2 = new URLSearchParams()
+  p2.set('privateExtendedProperty', `kangphotosVoucherId=${voucher.id}`)
+  const m2 = pickMatchingExistingCalendarEvent(
+    await queryCalendarEvents(token, targetCalendar, p2),
+    voucher,
+    session,
+    sessionIndex,
+    claimedEventIds
+  )
+  if (m2?.id) return m2.id
+
+  // Step 3: Lookup by .ics iCalUID
+  const p3 = new URLSearchParams()
+  p3.set('iCalUID', `kangphotos-${voucher.id}-${session.id}@kangphotos.studio`)
+  const m3 = pickMatchingExistingCalendarEvent(
+    await queryCalendarEvents(token, targetCalendar, p3),
+    voucher,
+    session,
+    sessionIndex,
+    claimedEventIds
+  )
+  if (m3?.id) return m3.id
+
+  // Step 4: Fallback lookup for legacy / pre-tag events by voucher code ("Mã phiếu: ...")
+  const cleanCode = voucher.code.trim()
+  if (cleanCode) {
+    const p4 = new URLSearchParams()
+    p4.set('q', cleanCode)
+    const m4 = pickMatchingExistingCalendarEvent(
+      await queryCalendarEvents(token, targetCalendar, p4),
+      voucher,
+      session,
+      sessionIndex,
+      claimedEventIds
+    )
+    if (m4?.id) return m4.id
+  }
+
+  return null
+}
+
+async function upsertGoogleCalendarEvent(params: {
+  token: string
+  targetCalendar: string
+  updateMode: string
+  voucher: Voucher
+  session: ShootSession
+  sessionIndex: number
+  settings: StudioSettings
+  claimedEventIds: Set<string>
+}): Promise<{
+  savedEvent: GoogleCalendarRemoteEvent
+  wasUpdate: boolean
+  notifiedEmails: string[]
+}> {
+  const {
+    token,
+    targetCalendar,
+    updateMode,
+    voucher,
+    session,
+    sessionIndex,
+    settings,
+    claimedEventIds,
+  } = params
+
+  const { reminderMinutes } = settings.googleCalendar
+  const { date, startHHMM, endHHMM } = getSessionStartEnd(session)
+  const attendees = getSessionAttendees(voucher, session, settings)
+  const resolvedColor = resolveSessionGoogleColor(
+    startHHMM,
+    settings.googleCalendar
+  )
+
+  const baseEventBody = {
+    summary: buildEventTitle(voucher, session, settings),
+    location: session.location.trim(),
+    description: buildEventDescription(voucher, session, sessionIndex, settings),
+    start: {
+      dateTime: `${date}T${startHHMM}:00${TZ_OFFSET}`,
+      timeZone: TIMEZONE,
+    },
+    end: {
+      dateTime: `${date}T${endHHMM}:00${TZ_OFFSET}`,
+      timeZone: TIMEZONE,
+    },
+    attendees: attendees.map((a) => ({
+      email: a.email,
+      displayName: a.displayName,
+    })),
+    reminders: {
+      useDefault: false,
+      overrides: [
+        { method: 'email', minutes: 24 * 60 },
+        { method: 'popup', minutes: Math.max(5, reminderMinutes || 60) },
+      ],
+    },
+    extendedProperties: {
+      private: {
+        kangphotosApp: 'kangphotos',
+        kangphotosVoucherId: voucher.id,
+        kangphotosVoucherCode: voucher.code.trim(),
+        kangphotosSessionId: session.id,
+        kangphotosSessionIndex: String(sessionIndex),
+      },
+    },
+  }
+
+  const tryPatchEvent = async (eventId: string): Promise<Response | null> => {
+    const patchUrl = `https://www.googleapis.com/calendar/v3/calendars/${targetCalendar}/events/${encodeURIComponent(eventId)}?sendUpdates=${updateMode}`
+    const patchBody = settings.googleCalendar.autoColorByTime
+      ? { ...baseEventBody, colorId: resolvedColor.colorId }
+      : baseEventBody
+    const patchRes = await fetch(patchUrl, {
+      method: 'PATCH',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(patchBody),
+    })
+    if (patchRes.ok) return patchRes
+    if (patchRes.status === 404 || patchRes.status === 410) return null
+    if (patchRes.status === 401) cachedToken = null
+    const errJson = await patchRes.json().catch(() => ({}))
+    const msg =
+      (errJson as { error?: { message?: string } }).error?.message ||
+      `HTTP ${patchRes.status}`
+    throw new Error(`Lỗi ghi đè sự kiện Google Calendar: ${msg}`)
+  }
+
+  let response: Response | null = null
+  let wasUpdate = false
+
+  // 1. Direct overwrite when local session already holds googleEventId
+  if (session.googleEventId?.trim()) {
+    response = await tryPatchEvent(session.googleEventId.trim())
+    if (response) {
+      wasUpdate = true
+    }
+  }
+
+  // 2. Before creating a new event, search Google Calendar for an existing event to overwrite
+  if (!response) {
+    const existingId = await findExistingGoogleCalendarEventId({
+      token,
+      targetCalendar,
+      voucher,
+      session,
+      sessionIndex,
+      claimedEventIds,
+    })
+    if (existingId) {
+      response = await tryPatchEvent(existingId)
+      if (response) {
+        wasUpdate = true
+      }
+    }
+  }
+
+  // 3. Create a brand-new event ONLY when no existing event exists on Google Calendar
+  if (!response) {
+    const createUrl = `https://www.googleapis.com/calendar/v3/calendars/${targetCalendar}/events?sendUpdates=${updateMode}`
+    const createBody = resolvedColor.colorId
+      ? { ...baseEventBody, colorId: resolvedColor.colorId }
+      : baseEventBody
+    const createRes = await fetch(createUrl, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(createBody),
+    })
+    if (!createRes.ok) {
+      if (createRes.status === 401) cachedToken = null
+      const errJson = await createRes.json().catch(() => ({}))
+      const msg =
+        (errJson as { error?: { message?: string } }).error?.message ||
+        `HTTP ${createRes.status}`
+      throw new Error(`Lỗi tạo sự kiện Google Calendar: ${msg}`)
+    }
+    response = createRes
+  }
+
+  const savedEvent = (await response.json()) as GoogleCalendarRemoteEvent
+  if (savedEvent.id) {
+    claimedEventIds.add(savedEvent.id)
+  }
+
+  return {
+    savedEvent,
+    wasUpdate,
+    notifiedEmails: attendees.map((a) => a.email.toLowerCase()),
+  }
+}
+
 export interface GoogleSyncResult {
   updatedSessions: ShootSession[]
   createdCount: number
@@ -864,15 +1203,14 @@ export interface GoogleSyncResult {
 
 /**
  * Way 2A: Sync voucher sessions to Google Calendar with sendUpdates=all.
- * Google sends native Yes/Maybe/No invites to each attendee's Gmail and records accepted events onto their Google Calendar.
+ * Always overwrites existing events in-place when modified instead of creating duplicates.
  */
 export async function syncVoucherToGoogleCalendar(
   voucher: Voucher,
   settings: StudioSettings,
   sessionIdsFilter?: string[]
 ): Promise<GoogleSyncResult> {
-  const { clientId, calendarId, sendUpdates, reminderMinutes } =
-    settings.googleCalendar
+  const { clientId, calendarId, sendUpdates } = settings.googleCalendar
   const token = await requestGoogleAccessToken(clientId, [CALENDAR_SCOPE])
   const targetCalendar = encodeURIComponent((calendarId || 'primary').trim())
   const updateMode = encodeURIComponent(sendUpdates || 'all')
@@ -883,6 +1221,14 @@ export async function syncVoucherToGoogleCalendar(
   const notifiedSet = new Set<string>()
   const updatedSessions: ShootSession[] = []
 
+  // Reserve existing googleEventIds of OTHER sessions so newly added sessions never overwrite them
+  const claimedEventIds = new Set<string>()
+  for (const s of voucher.sessions) {
+    if (s.googleEventId?.trim()) {
+      claimedEventIds.add(s.googleEventId.trim())
+    }
+  }
+
   for (let idx = 0; idx < voucher.sessions.length; idx++) {
     const session = voucher.sessions[idx]
     if (filterSet && !filterSet.has(session.id)) {
@@ -890,103 +1236,23 @@ export async function syncVoucherToGoogleCalendar(
       continue
     }
 
-    const { date, startHHMM, endHHMM } = getSessionStartEnd(session)
-    const attendees = getSessionAttendees(voucher, session, settings)
-    for (const a of attendees) notifiedSet.add(a.email.toLowerCase())
-    const resolvedColor = resolveSessionGoogleColor(
-      startHHMM,
-      settings.googleCalendar
-    )
-
-    const baseEventBody = {
-      summary: buildEventTitle(voucher, session, settings),
-      location: session.location.trim() || undefined,
-      description: buildEventDescription(voucher, session, idx, settings),
-      start: {
-        dateTime: `${date}T${startHHMM}:00${TZ_OFFSET}`,
-        timeZone: TIMEZONE,
-      },
-      end: {
-        dateTime: `${date}T${endHHMM}:00${TZ_OFFSET}`,
-        timeZone: TIMEZONE,
-      },
-      attendees: attendees.map((a) => ({
-        email: a.email,
-        displayName: a.displayName,
-      })),
-      reminders: {
-        useDefault: false,
-        overrides: [
-          { method: 'email', minutes: 24 * 60 },
-          { method: 'popup', minutes: Math.max(5, reminderMinutes || 60) },
-        ],
-      },
+    if (session.googleEventId?.trim()) {
+      claimedEventIds.delete(session.googleEventId.trim())
     }
 
-    let response: Response | null = null
-    let wasUpdate = false
-
-    if (session.googleEventId) {
-      const patchUrl = `https://www.googleapis.com/calendar/v3/calendars/${targetCalendar}/events/${encodeURIComponent(session.googleEventId)}?sendUpdates=${updateMode}`
-      const patchBody = settings.googleCalendar.autoColorByTime
-        ? { ...baseEventBody, colorId: resolvedColor.colorId }
-        : baseEventBody
-      const patchRes = await fetch(patchUrl, {
-        method: 'PATCH',
-        headers: {
-          Authorization: `Bearer ${token}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(patchBody),
+    const { savedEvent, wasUpdate, notifiedEmails } =
+      await upsertGoogleCalendarEvent({
+        token,
+        targetCalendar,
+        updateMode,
+        voucher,
+        session,
+        sessionIndex: idx,
+        settings,
+        claimedEventIds,
       })
-      if (patchRes.ok) {
-        response = patchRes
-        wasUpdate = true
-      } else if (patchRes.status !== 404 && patchRes.status !== 410) {
-        const errJson = await patchRes.json().catch(() => ({}))
-        const msg =
-          (errJson as { error?: { message?: string } }).error?.message ||
-          `HTTP ${patchRes.status}`
-        throw new Error(`Lỗi cập nhật Google Calendar: ${msg}`)
-      }
-    }
 
-    if (!response) {
-      const createUrl = `https://www.googleapis.com/calendar/v3/calendars/${targetCalendar}/events?sendUpdates=${updateMode}`
-      const createBody = resolvedColor.colorId
-        ? { ...baseEventBody, colorId: resolvedColor.colorId }
-        : baseEventBody
-      const createRes = await fetch(createUrl, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${token}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(createBody),
-      })
-      if (!createRes.ok) {
-        if (createRes.status === 401) {
-          cachedToken = null
-        }
-        const errJson = await createRes.json().catch(() => ({}))
-        const msg =
-          (errJson as { error?: { message?: string } }).error?.message ||
-          `HTTP ${createRes.status}`
-        throw new Error(`Lỗi tạo sự kiện Google Calendar: ${msg}`)
-      }
-      response = createRes
-    }
-
-    const savedEvent = (await response.json()) as {
-      id?: string
-      htmlLink?: string
-      attendees?: Array<{
-        email?: string
-        displayName?: string
-        responseStatus?: string
-      }>
-    }
-
+    for (const email of notifiedEmails) notifiedSet.add(email)
     if (wasUpdate) updatedCount += 1
     else createdCount += 1
 
@@ -1124,15 +1390,15 @@ export interface BulkGoogleSyncResult {
 
 /**
  * Smart delta bulk sync: pushes ONLY brand-new sessions or sessions whose details/time/crew/color changed
- * directly to Google Calendar. Unchanged sessions are skipped completely (zero redundant PATCHes or emails).
+ * directly to Google Calendar. Modified sessions ALWAYS overwrite the existing event in-place (never duplicate).
+ * Unchanged sessions are skipped completely (zero redundant PATCHes or emails).
  */
 export async function syncAllVouchersToGoogleCalendar(
   vouchers: Voucher[],
   settings: StudioSettings,
   onProgress?: (progress: BulkGoogleSyncProgress) => void
 ): Promise<BulkGoogleSyncResult> {
-  const { clientId, calendarId, sendUpdates, reminderMinutes } =
-    settings.googleCalendar
+  const { clientId, calendarId, sendUpdates } = settings.googleCalendar
 
   const status = countGoogleCalendarSyncStatus(vouchers, settings)
 
@@ -1166,6 +1432,16 @@ export async function syncAllVouchersToGoogleCalendar(
   const notifiedSet = new Set<string>()
   const nowIso = new Date().toISOString()
 
+  // Track all known Google Event IDs across active vouchers so new sessions never collide with existing events
+  const claimedEventIds = new Set<string>()
+  for (const v of vouchers) {
+    for (const s of v.sessions ?? []) {
+      if (s.googleEventId?.trim()) {
+        claimedEventIds.add(s.googleEventId.trim())
+      }
+    }
+  }
+
   const updatedVouchers: Voucher[] = []
 
   for (const voucher of vouchers) {
@@ -1197,107 +1473,29 @@ export async function syncAllVouchersToGoogleCalendar(
         currentLabel: `${voucher.customerName || voucher.code} · ${session.title || `Buổi ${idx + 1}`}`,
       })
 
-      const { date, startHHMM, endHHMM } = getSessionStartEnd(session)
-      const attendees = getSessionAttendees(voucher, session, settings)
-      for (const a of attendees) notifiedSet.add(a.email.toLowerCase())
-      const resolvedColor = resolveSessionGoogleColor(
-        startHHMM,
-        settings.googleCalendar
-      )
+      if (session.googleEventId?.trim()) {
+        claimedEventIds.delete(session.googleEventId.trim())
+      }
+
+      const { savedEvent, wasUpdate, notifiedEmails } =
+        await upsertGoogleCalendarEvent({
+          token,
+          targetCalendar,
+          updateMode,
+          voucher,
+          session,
+          sessionIndex: idx,
+          settings,
+          claimedEventIds,
+        })
+
+      for (const email of notifiedEmails) notifiedSet.add(email)
       const syncedFingerprint = computeSessionCalendarFingerprint(
         voucher,
         session,
         idx,
         settings
       )
-
-      const baseEventBody = {
-        summary: buildEventTitle(voucher, session, settings),
-        location: session.location.trim() || undefined,
-        description: buildEventDescription(voucher, session, idx, settings),
-        start: {
-          dateTime: `${date}T${startHHMM}:00${TZ_OFFSET}`,
-          timeZone: TIMEZONE,
-        },
-        end: {
-          dateTime: `${date}T${endHHMM}:00${TZ_OFFSET}`,
-          timeZone: TIMEZONE,
-        },
-        attendees: attendees.map((a) => ({
-          email: a.email,
-          displayName: a.displayName,
-        })),
-        reminders: {
-          useDefault: false,
-          overrides: [
-            { method: 'email', minutes: 24 * 60 },
-            { method: 'popup', minutes: Math.max(5, reminderMinutes || 60) },
-          ],
-        },
-      }
-
-      let response: Response | null = null
-      let wasUpdate = false
-
-      if (session.googleEventId) {
-        const patchUrl = `https://www.googleapis.com/calendar/v3/calendars/${targetCalendar}/events/${encodeURIComponent(session.googleEventId)}?sendUpdates=${updateMode}`
-        const patchBody = settings.googleCalendar.autoColorByTime
-          ? { ...baseEventBody, colorId: resolvedColor.colorId }
-          : baseEventBody
-        const patchRes = await fetch(patchUrl, {
-          method: 'PATCH',
-          headers: {
-            Authorization: `Bearer ${token}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify(patchBody),
-        })
-        if (patchRes.ok) {
-          response = patchRes
-          wasUpdate = true
-        } else if (patchRes.status !== 404 && patchRes.status !== 410) {
-          if (patchRes.status === 401) cachedToken = null
-          const errJson = await patchRes.json().catch(() => ({}))
-          const msg =
-            (errJson as { error?: { message?: string } }).error?.message ||
-            `HTTP ${patchRes.status}`
-          throw new Error(`Lỗi cập nhật Google Calendar: ${msg}`)
-        }
-      }
-
-      if (!response) {
-        const createUrl = `https://www.googleapis.com/calendar/v3/calendars/${targetCalendar}/events?sendUpdates=${updateMode}`
-        const createBody = resolvedColor.colorId
-          ? { ...baseEventBody, colorId: resolvedColor.colorId }
-          : baseEventBody
-        const createRes = await fetch(createUrl, {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${token}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify(createBody),
-        })
-        if (!createRes.ok) {
-          if (createRes.status === 401) cachedToken = null
-          const errJson = await createRes.json().catch(() => ({}))
-          const msg =
-            (errJson as { error?: { message?: string } }).error?.message ||
-            `HTTP ${createRes.status}`
-          throw new Error(`Lỗi tạo sự kiện Google Calendar: ${msg}`)
-        }
-        response = createRes
-      }
-
-      const savedEvent = (await response.json()) as {
-        id?: string
-        htmlLink?: string
-        attendees?: Array<{
-          email?: string
-          displayName?: string
-          responseStatus?: string
-        }>
-      }
 
       if (wasUpdate) updatedCount += 1
       else createdCount += 1
