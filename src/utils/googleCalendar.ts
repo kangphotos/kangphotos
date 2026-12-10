@@ -990,11 +990,19 @@ export async function syncVoucherToGoogleCalendar(
     if (wasUpdate) updatedCount += 1
     else createdCount += 1
 
+    const syncedFingerprint = computeSessionCalendarFingerprint(
+      voucher,
+      session,
+      idx,
+      settings
+    )
+
     updatedSessions.push({
       ...session,
       googleEventId: savedEvent.id || session.googleEventId,
       googleEventUrl: savedEvent.htmlLink || session.googleEventUrl,
       googleSyncedAt: new Date().toISOString(),
+      googleSyncFingerprint: syncedFingerprint,
       attendeeResponses: parseGoogleAttendees(savedEvent.attendees),
     })
   }
@@ -1004,6 +1012,97 @@ export async function syncVoucherToGoogleCalendar(
     createdCount,
     updatedCount,
     notifiedEmailCount: notifiedSet.size,
+  }
+}
+
+/**
+ * Deterministic fingerprint of every field sent to Google Calendar for a session.
+ * Allows bulk sync to push ONLY brand-new or actually modified sessions without touching unchanged ones.
+ */
+export function computeSessionCalendarFingerprint(
+  voucher: Voucher,
+  session: ShootSession,
+  sessionIndex: number,
+  settings: StudioSettings
+): string {
+  const { date, startHHMM, endHHMM } = getSessionStartEnd(session)
+  const attendees = getSessionAttendees(voucher, session, settings)
+    .map((a) => `${a.email.toLowerCase()}|${a.displayName}`)
+    .sort()
+  const resolvedColor = resolveSessionGoogleColor(
+    startHHMM,
+    settings.googleCalendar
+  )
+
+  return JSON.stringify({
+    v: 1,
+    summary: buildEventTitle(voucher, session, settings),
+    location: session.location.trim(),
+    description: buildEventDescription(voucher, session, sessionIndex, settings),
+    date,
+    startHHMM,
+    endHHMM,
+    attendees,
+    colorId: resolvedColor.colorId,
+    reminderMinutes: Math.max(5, settings.googleCalendar.reminderMinutes || 60),
+    calendarId: (settings.googleCalendar.calendarId || 'primary').trim(),
+  })
+}
+
+export function isSessionCalendarDirty(
+  voucher: Voucher,
+  session: ShootSession,
+  sessionIndex: number,
+  settings: StudioSettings
+): boolean {
+  if (voucher.status === 'cancelled' || !session.date) return false
+  if (!session.googleEventId) return true
+  if (!session.googleSyncFingerprint) return true
+  const currentFp = computeSessionCalendarFingerprint(
+    voucher,
+    session,
+    sessionIndex,
+    settings
+  )
+  return session.googleSyncFingerprint !== currentFp
+}
+
+export function countGoogleCalendarSyncStatus(
+  vouchers: Voucher[],
+  settings: StudioSettings
+): {
+  total: number
+  newCount: number
+  changedCount: number
+  pendingCount: number
+  unchangedCount: number
+} {
+  let total = 0
+  let newCount = 0
+  let changedCount = 0
+  let unchangedCount = 0
+
+  for (const v of vouchers) {
+    if (v.status === 'cancelled') continue
+    ;(v.sessions ?? []).forEach((s, idx) => {
+      if (!s.date) return
+      total += 1
+      if (!s.googleEventId) {
+        newCount += 1
+      } else if (isSessionCalendarDirty(v, s, idx, settings)) {
+        changedCount += 1
+      } else {
+        unchangedCount += 1
+      }
+    })
+  }
+
+  return {
+    total,
+    newCount,
+    changedCount,
+    pendingCount: newCount + changedCount,
+    unchangedCount,
   }
 }
 
@@ -1017,15 +1116,15 @@ export interface BulkGoogleSyncResult {
   updatedVouchers: Voucher[]
   createdCount: number
   updatedCount: number
+  skippedUnchangedCount: number
   totalSessions: number
   voucherCount: number
   notifiedEmailCount: number
 }
 
 /**
- * Bulk 1-click sync: pushes all active (non-cancelled) dated sessions across ALL vouchers
- * directly to Google Calendar. Uses existing googleEventId to PATCH without duplicates,
- * or POST to create new events, acquiring OAuth token once.
+ * Smart delta bulk sync: pushes ONLY brand-new sessions or sessions whose details/time/crew/color changed
+ * directly to Google Calendar. Unchanged sessions are skipped completely (zero redundant PATCHes or emails).
  */
 export async function syncAllVouchersToGoogleCalendar(
   vouchers: Voucher[],
@@ -1035,15 +1134,24 @@ export async function syncAllVouchersToGoogleCalendar(
   const { clientId, calendarId, sendUpdates, reminderMinutes } =
     settings.googleCalendar
 
-  const totalSessions = vouchers.reduce((sum, v) => {
-    if (v.status === 'cancelled') return sum
-    return sum + (v.sessions ?? []).filter((s) => Boolean(s.date)).length
-  }, 0)
+  const status = countGoogleCalendarSyncStatus(vouchers, settings)
 
-  if (totalSessions === 0) {
+  if (status.total === 0) {
     throw new Error(
       'Chưa có buổi chụp nào (có ngày cụ thể) trong các phiếu đang hoạt động để đồng bộ lên Google Lịch.'
     )
+  }
+
+  if (status.pendingCount === 0) {
+    return {
+      updatedVouchers: vouchers,
+      createdCount: 0,
+      updatedCount: 0,
+      skippedUnchangedCount: status.unchangedCount,
+      totalSessions: 0,
+      voucherCount: 0,
+      notifiedEmailCount: 0,
+    }
   }
 
   const token = await requestGoogleAccessToken(clientId, [CALENDAR_SCOPE])
@@ -1053,6 +1161,7 @@ export async function syncAllVouchersToGoogleCalendar(
   let done = 0
   let createdCount = 0
   let updatedCount = 0
+  let skippedUnchangedCount = 0
   let voucherCount = 0
   const notifiedSet = new Set<string>()
   const nowIso = new Date().toISOString()
@@ -1065,15 +1174,7 @@ export async function syncAllVouchersToGoogleCalendar(
       continue
     }
 
-    const datedCount = (voucher.sessions ?? []).filter((s) =>
-      Boolean(s.date)
-    ).length
-    if (datedCount === 0) {
-      updatedVouchers.push(voucher)
-      continue
-    }
-
-    voucherCount += 1
+    let voucherTouched = false
     const nextSessions: ShootSession[] = []
 
     for (let idx = 0; idx < voucher.sessions.length; idx++) {
@@ -1083,9 +1184,16 @@ export async function syncAllVouchersToGoogleCalendar(
         continue
       }
 
+      if (!isSessionCalendarDirty(voucher, session, idx, settings)) {
+        skippedUnchangedCount += 1
+        nextSessions.push(session)
+        continue
+      }
+
+      voucherTouched = true
       onProgress?.({
         done,
-        total: totalSessions,
+        total: status.pendingCount,
         currentLabel: `${voucher.customerName || voucher.code} · ${session.title || `Buổi ${idx + 1}`}`,
       })
 
@@ -1095,6 +1203,12 @@ export async function syncAllVouchersToGoogleCalendar(
       const resolvedColor = resolveSessionGoogleColor(
         startHHMM,
         settings.googleCalendar
+      )
+      const syncedFingerprint = computeSessionCalendarFingerprint(
+        voucher,
+        session,
+        idx,
+        settings
       )
 
       const baseEventBody = {
@@ -1191,7 +1305,7 @@ export async function syncAllVouchersToGoogleCalendar(
 
       onProgress?.({
         done,
-        total: totalSessions,
+        total: status.pendingCount,
         currentLabel: `${voucher.customerName || voucher.code} · ${session.title || `Buổi ${idx + 1}`}`,
       })
 
@@ -1200,21 +1314,28 @@ export async function syncAllVouchersToGoogleCalendar(
         googleEventId: savedEvent.id || session.googleEventId,
         googleEventUrl: savedEvent.htmlLink || session.googleEventUrl,
         googleSyncedAt: nowIso,
+        googleSyncFingerprint: syncedFingerprint,
         attendeeResponses: parseGoogleAttendees(savedEvent.attendees),
       })
     }
 
-    updatedVouchers.push({
-      ...voucher,
-      sessions: nextSessions,
-      updatedAt: nowIso,
-    })
+    if (voucherTouched) {
+      voucherCount += 1
+      updatedVouchers.push({
+        ...voucher,
+        sessions: nextSessions,
+        updatedAt: nowIso,
+      })
+    } else {
+      updatedVouchers.push(voucher)
+    }
   }
 
   return {
     updatedVouchers,
     createdCount,
     updatedCount,
+    skippedUnchangedCount,
     totalSessions: done,
     voucherCount,
     notifiedEmailCount: notifiedSet.size,
@@ -1272,6 +1393,7 @@ export async function refreshVoucherRsvpStatuses(
         ...session,
         googleEventId: undefined,
         googleEventUrl: undefined,
+        googleSyncFingerprint: undefined,
         attendeeResponses: [],
       })
       continue

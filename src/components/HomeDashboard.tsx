@@ -32,6 +32,7 @@ import {
   STATUS_META,
 } from '../utils/format'
 
+import { countGoogleCalendarSyncStatus } from '../utils/googleCalendar'
 import {
   type RealtimeConnectionStatus,
   sanitizeRoomCode,
@@ -157,6 +158,11 @@ export function HomeDashboard({
     }
   }, [vouchers, todayISO, currentMonthPrefix])
 
+  const gcalSyncStatus = useMemo(
+    () => countGoogleCalendarSyncStatus(vouchers, settings),
+    [vouchers, settings]
+  )
+
   const hasRoomSync = Boolean(
     settings.realtimeRoom.databaseUrl.trim() &&
       sanitizeRoomCode(settings.realtimeRoom.roomCode).length >= 6
@@ -209,9 +215,15 @@ export function HomeDashboard({
             type="button"
             id="btn-home-sync-all-gcal"
             className="btn btn-outline"
-            disabled={isBulkCalendarSyncing || overview.totalActiveSessions === 0}
+            disabled={isBulkCalendarSyncing || gcalSyncStatus.total === 0}
             onClick={onSyncAllToGoogleCalendar}
-            title="Đồng bộ tất cả buổi chụp từ tất cả phiếu lên thẳng Google Lịch (tự cập nhật, không trùng lặp)"
+            title={
+              gcalSyncStatus.total === 0
+                ? 'Chưa có buổi chụp nào có ngày cụ thể'
+                : gcalSyncStatus.pendingCount === 0
+                  ? `Tất cả ${gcalSyncStatus.unchangedCount} buổi chụp đều đã đồng bộ Google Lịch và chưa có thay đổi mới`
+                  : `Chỉ đồng bộ ${gcalSyncStatus.pendingCount} buổi mới hoặc vừa sửa (${gcalSyncStatus.newCount} mới, ${gcalSyncStatus.changedCount} thay đổi · bỏ qua ${gcalSyncStatus.unchangedCount} buổi không đổi)`
+            }
           >
             {isBulkCalendarSyncing ? (
               <RefreshCw size={15} className="spin-icon" />
@@ -223,7 +235,11 @@ export function HomeDashboard({
                 ? bulkCalendarProgress
                   ? `Đang đồng bộ ${bulkCalendarProgress.done}/${bulkCalendarProgress.total}...`
                   : 'Đang đồng bộ...'
-                : `Đồng bộ tất cả lên GG Lịch (${overview.totalActiveSessions})`}
+                : gcalSyncStatus.pendingCount > 0
+                  ? `Đồng bộ GG Lịch (${gcalSyncStatus.pendingCount} mới/sửa)`
+                  : gcalSyncStatus.total > 0
+                    ? 'Đã đồng bộ đủ GG Lịch ✓'
+                    : 'Đồng bộ GG Lịch'}
             </span>
           </button>
         </div>

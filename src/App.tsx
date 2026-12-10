@@ -34,6 +34,7 @@ import type {
 import { exportVoucherToPng, triggerPrintPdf } from './utils/export'
 import { generateId, generateVoucherCode, getTodayISO } from './utils/format'
 import {
+  countGoogleCalendarSyncStatus,
   downloadAllVouchersIcs,
   syncAllVouchersToGoogleCalendar,
 } from './utils/googleCalendar'
@@ -528,6 +529,7 @@ export function App() {
           googleEventId: undefined,
           googleEventUrl: undefined,
           googleSyncedAt: undefined,
+          googleSyncFingerprint: undefined,
           attendeeResponses: undefined,
         })),
         items: voucher.items.map((item) => ({ ...item, id: generateId() })),
@@ -875,11 +877,28 @@ export function App() {
 
   const handleSyncAllToGoogleCalendar = useCallback(async () => {
     if (bulkCalendarSyncingRef.current) return
+
+    const syncStatus = countGoogleCalendarSyncStatus(vouchers, settings)
+    if (syncStatus.total === 0) {
+      addToast(
+        'Chưa có buổi chụp nào (có ngày cụ thể) trong các phiếu đang hoạt động để đồng bộ lên Google Lịch.',
+        'info'
+      )
+      return
+    }
+    if (syncStatus.pendingCount === 0) {
+      addToast(
+        `Tất cả ${syncStatus.unchangedCount} buổi chụp đều đã đồng bộ Google Lịch và chưa có thay đổi mới!`,
+        'info'
+      )
+      return
+    }
+
     const clientId = settings.googleCalendar.clientId.trim()
     if (!clientId) {
       setActiveTab('settings')
       addToast(
-        'Nhập Google OAuth Client ID trong mục "Liên kết Google" ở Cài đặt để đẩy thẳng toàn bộ lịch lên Google Lịch (hoặc dùng nút "Tải .ics tất cả" trong tab Lịch chụp).',
+        `Có ${syncStatus.pendingCount} buổi mới/sửa chờ đồng bộ. Nhập Google OAuth Client ID trong mục "Liên kết Google" ở Cài đặt (hoặc dùng nút "Tải .ics tất cả" trong tab Lịch chụp).`,
         'info'
       )
       return
@@ -900,6 +919,14 @@ export function App() {
         }
       )
 
+      if (result.totalSessions === 0) {
+        addToast(
+          `Tất cả ${result.skippedUnchangedCount} buổi chụp đều đã đồng bộ Google Lịch và chưa có thay đổi mới!`,
+          'info'
+        )
+        return
+      }
+
       setVouchers(result.updatedVouchers)
       setActiveVoucher((curr) => {
         const updated = result.updatedVouchers.find((v) => v.id === curr.id)
@@ -914,18 +941,21 @@ export function App() {
       if (result.updatedCount > 0) {
         detailParts.push(`${result.updatedCount} cập nhật`)
       }
+      if (result.skippedUnchangedCount > 0) {
+        detailParts.push(`bỏ qua ${result.skippedUnchangedCount} không đổi`)
+      }
       const emailPart =
         result.notifiedEmailCount > 0
           ? ` · gửi lời mời tới ${result.notifiedEmailCount} email ekip`
           : ''
       addToast(
-        `Đã đồng bộ ${result.totalSessions} buổi từ ${result.voucherCount} phiếu lên Google Lịch (${detailParts.join(', ')})${emailPart}!`
+        `Đã đồng bộ ${result.totalSessions} buổi mới/sửa từ ${result.voucherCount} phiếu lên Google Lịch (${detailParts.join(', ')})${emailPart}!`
       )
     } catch (err) {
       const msg =
         err instanceof Error
           ? err.message
-          : 'Không thể đồng bộ tất cả lịch lên Google Lịch.'
+          : 'Không thể đồng bộ lịch lên Google Lịch.'
       addToast(msg, 'error')
     } finally {
       bulkCalendarSyncingRef.current = false
@@ -1104,6 +1134,7 @@ export function App() {
           {activeTab === 'vouchers' && (
             <VoucherList
               vouchers={vouchers}
+              settings={settings}
               isBulkCalendarSyncing={isBulkCalendarSyncing}
               bulkCalendarProgress={bulkCalendarProgress}
               onCreateNew={() => handleCreateNewVoucher()}

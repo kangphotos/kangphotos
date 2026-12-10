@@ -86,6 +86,7 @@ export interface ShootSession {
   googleEventId?: string // Synced Google Calendar event ID (for updates & RSVP polling)
   googleEventUrl?: string // Direct link to event on Google Calendar
   googleSyncedAt?: string // ISO timestamp of last sync
+  googleSyncFingerprint?: string // Deterministic snapshot hash to skip unchanged sessions on bulk sync
   attendeeResponses?: AttendeeResponse[] // Live RSVP status from Google Calendar
   lastGmailSentAt?: string // ISO timestamp of last direct Gmail dispatch
 }

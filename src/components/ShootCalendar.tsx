@@ -23,6 +23,7 @@ import {
   STATUS_META,
 } from '../utils/format'
 import {
+  countGoogleCalendarSyncStatus,
   getAssignedMembers,
   getAttendeeRsvpForEmail,
   RSVP_META,
@@ -70,19 +71,10 @@ export function ShootCalendar({
   const [viewMonth, setViewMonth] = useState(now.getMonth())
   const [selectedDate, setSelectedDate] = useState(todayISO)
 
-  const syncStats = useMemo(() => {
-    let total = 0
-    let synced = 0
-    for (const v of vouchers) {
-      if (v.status === 'cancelled') continue
-      for (const s of v.sessions) {
-        if (!s.date) continue
-        total += 1
-        if (s.googleEventId) synced += 1
-      }
-    }
-    return { total, synced, unsynced: Math.max(0, total - synced) }
-  }, [vouchers])
+  const syncStats = useMemo(
+    () => countGoogleCalendarSyncStatus(vouchers, settings),
+    [vouchers, settings]
+  )
 
   const sessionsByDate = useMemo(() => {
     const map = new Map<string, CalendarSessionItem[]>()
@@ -219,7 +211,9 @@ export function ShootCalendar({
             title={
               syncStats.total === 0
                 ? 'Chưa có buổi chụp nào có ngày cụ thể'
-                : `Đồng bộ toàn bộ ${syncStats.total} buổi (${syncStats.unsynced} chưa đồng bộ, ${syncStats.synced} đã đồng bộ — tự cập nhật không trùng lặp) lên thẳng Google Lịch`
+                : syncStats.pendingCount === 0
+                  ? `Tất cả ${syncStats.unchangedCount} buổi chụp đều đã đồng bộ Google Lịch và chưa có thay đổi mới`
+                  : `Chỉ đồng bộ ${syncStats.pendingCount} buổi mới hoặc vừa sửa (${syncStats.newCount} mới, ${syncStats.changedCount} thay đổi · bỏ qua ${syncStats.unchangedCount} buổi không đổi)`
             }
           >
             {isBulkCalendarSyncing ? (
@@ -232,7 +226,11 @@ export function ShootCalendar({
                 ? bulkCalendarProgress
                   ? `Đang đồng bộ ${bulkCalendarProgress.done}/${bulkCalendarProgress.total} buổi...`
                   : 'Đang đồng bộ Google Lịch...'
-                : `Đồng bộ tất cả lên GG Lịch (${syncStats.total})`}
+                : syncStats.pendingCount > 0
+                  ? `Đồng bộ GG Lịch (${syncStats.pendingCount} mới/sửa)`
+                  : syncStats.total > 0
+                    ? 'Đã đồng bộ đủ GG Lịch ✓'
+                    : 'Đồng bộ GG Lịch'}
             </span>
           </button>
           <button

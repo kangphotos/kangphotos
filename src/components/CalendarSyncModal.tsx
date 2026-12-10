@@ -30,6 +30,7 @@ import {
   getAttendeeRsvpForEmail,
   getSessionAttendees,
   hasActiveGoogleSession,
+  isSessionCalendarDirty,
   refreshVoucherRsvpStatuses,
   resolveSessionGoogleColor,
   RSVP_META,
@@ -74,6 +75,15 @@ export function CalendarSyncModal({
   const hasAnySyncedSession = voucher.sessions.some((s) =>
     Boolean(s.googleEventId)
   )
+  const dirtySessionIds = voucher.sessions
+    .filter((s, idx) => isSessionCalendarDirty(voucher, s, idx, settings))
+    .map((s) => s.id)
+  const unchangedSyncedCount = voucher.sessions.filter(
+    (s, idx) =>
+      Boolean(s.date) &&
+      Boolean(s.googleEventId) &&
+      !isSessionCalendarDirty(voucher, s, idx, settings)
+  ).length
 
   const toggleMemberForSession = (sessionId: string, memberId: string) => {
     const nextSessions = voucher.sessions.map((s) => {
@@ -121,25 +131,40 @@ export function CalendarSyncModal({
       onNotify('Phiếu chưa có buổi chụp nào để đồng bộ.', 'info')
       return
     }
+    let effectiveSessionIds = sessionIds
+    let skippedCount = 0
+    if (!sessionIds) {
+      if (dirtySessionIds.length === 0) {
+        onNotify(
+          'Tất cả buổi chụp của phiếu này đều đã đồng bộ Google Lịch và chưa có thay đổi mới! (Bấm "Cập nhật" ở từng buổi nếu muốn đồng bộ lại thủ công)',
+          'info'
+        )
+        return
+      }
+      effectiveSessionIds = dirtySessionIds
+      skippedCount = unchangedSyncedCount
+    }
+
     setIsSyncing(true)
     setSyncError(null)
     try {
       const result = await syncVoucherToGoogleCalendar(
         voucher,
         settings,
-        sessionIds
+        effectiveSessionIds
       )
       onUpdateSessions(result.updatedSessions)
       const parts: string[] = []
       if (result.createdCount > 0) parts.push(`tạo mới ${result.createdCount}`)
       if (result.updatedCount > 0) parts.push(`cập nhật ${result.updatedCount}`)
+      if (skippedCount > 0) parts.push(`bỏ qua ${skippedCount} không đổi`)
       const mailNote =
         result.notifiedEmailCount > 0 &&
         settings.googleCalendar.sendUpdates !== 'none'
           ? ` và gửi email mời xác nhận tới ${result.notifiedEmailCount} thành viên`
           : ''
       onNotify(
-        `Đã đồng bộ Google Lịch (${parts.join(', ')} buổi)${mailNote}!`,
+        `Đã đồng bộ Google Lịch (${parts.join(', ')})${mailNote}!`,
         'success'
       )
     } catch (err) {
@@ -348,7 +373,11 @@ export function CalendarSyncModal({
                     <span>
                       {isSyncing
                         ? 'Đang đồng bộ...'
-                        : 'Đồng bộ Google Lịch & Mời'}
+                        : dirtySessionIds.length > 0
+                          ? `Đồng bộ GG Lịch (${dirtySessionIds.length} mới/sửa)`
+                          : hasAnySyncedSession
+                            ? 'Đã đồng bộ đủ GG Lịch ✓'
+                            : 'Đồng bộ Google Lịch & Mời'}
                     </span>
                   </button>
                   <button
@@ -439,6 +468,12 @@ export function CalendarSyncModal({
                     idx,
                     settings
                   )
+                  const isDirty = isSessionCalendarDirty(
+                    voucher,
+                    session,
+                    idx,
+                    settings
+                  )
                   return (
                     <div key={session.id} className="gcal-session-card">
                       <div className="gcal-session-head">
@@ -458,6 +493,14 @@ export function CalendarSyncModal({
                                 <CheckCircle2 size={13} />
                                 <span>Đã ghi Google Lịch</span>
                               </a>
+                            )}
+                            {session.googleEventId && isDirty && (
+                              <span
+                                className="gcal-dirty-badge"
+                                title="Thông tin buổi chụp vừa thay đổi so với lần đồng bộ trước"
+                              >
+                                Có thay đổi mới
+                              </span>
                             )}
                           </div>
                           <div className="gcal-session-meta">

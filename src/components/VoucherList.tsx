@@ -13,16 +13,18 @@ import {
   Sparkles,
   Trash2,
 } from 'lucide-react'
-import type { Voucher, VoucherStatus } from '../types/studio'
+import type { StudioSettings, Voucher, VoucherStatus } from '../types/studio'
 import {
   calculateTotals,
   formatDateVN,
   formatVND,
   STATUS_META,
 } from '../utils/format'
+import { countGoogleCalendarSyncStatus } from '../utils/googleCalendar'
 
 interface VoucherListProps {
   vouchers: Voucher[]
+  settings: StudioSettings
   isBulkCalendarSyncing: boolean
   bulkCalendarProgress: { done: number; total: number } | null
   onCreateNew: () => void
@@ -50,6 +52,7 @@ const FILTER_OPTIONS: Array<{ value: 'all' | VoucherStatus; label: string }> = [
 
 export function VoucherList({
   vouchers,
+  settings,
   isBulkCalendarSyncing,
   bulkCalendarProgress,
   onCreateNew,
@@ -69,6 +72,11 @@ export function VoucherList({
   const [statusFilter, setStatusFilter] = useState<'all' | VoucherStatus>('all')
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
+
+  const gcalSyncStatus = useMemo(
+    () => countGoogleCalendarSyncStatus(vouchers, settings),
+    [vouchers, settings]
+  )
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()
@@ -127,9 +135,15 @@ export function VoucherList({
             type="button"
             id="btn-list-sync-all-gcal"
             className="btn btn-soft"
-            disabled={isBulkCalendarSyncing || stats.activeCount === 0}
+            disabled={isBulkCalendarSyncing || gcalSyncStatus.total === 0}
             onClick={onSyncAllToGoogleCalendar}
-            title="Đồng bộ tất cả các buổi chụp từ mọi phiếu đang hoạt động lên thẳng Google Lịch"
+            title={
+              gcalSyncStatus.total === 0
+                ? 'Chưa có buổi chụp nào có ngày cụ thể'
+                : gcalSyncStatus.pendingCount === 0
+                  ? `Tất cả ${gcalSyncStatus.unchangedCount} buổi chụp đều đã đồng bộ Google Lịch và chưa có thay đổi mới`
+                  : `Chỉ đồng bộ ${gcalSyncStatus.pendingCount} buổi mới hoặc vừa sửa (${gcalSyncStatus.newCount} mới, ${gcalSyncStatus.changedCount} thay đổi · bỏ qua ${gcalSyncStatus.unchangedCount} buổi không đổi)`
+            }
           >
             {isBulkCalendarSyncing ? (
               <RefreshCw size={15} className="spin-icon" />
@@ -141,7 +155,11 @@ export function VoucherList({
                 ? bulkCalendarProgress
                   ? `Đang đồng bộ ${bulkCalendarProgress.done}/${bulkCalendarProgress.total}...`
                   : 'Đang đồng bộ...'
-                : 'Đồng bộ tất cả lên GG Lịch'}
+                : gcalSyncStatus.pendingCount > 0
+                  ? `Đồng bộ GG Lịch (${gcalSyncStatus.pendingCount} mới/sửa)`
+                  : gcalSyncStatus.total > 0
+                    ? 'Đã đồng bộ đủ GG Lịch ✓'
+                    : 'Đồng bộ GG Lịch'}
             </span>
           </button>
           <button
