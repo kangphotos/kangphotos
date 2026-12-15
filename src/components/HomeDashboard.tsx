@@ -12,6 +12,7 @@ import {
   Settings,
   Smartphone,
   Sparkles,
+  Users,
   Wallet,
 } from 'lucide-react'
 import type {
@@ -341,7 +342,7 @@ export function HomeDashboard({
           </div>
         </div>
 
-        <div className="home-cards-grid home-cards-grid--3">
+        <div className="home-cards-grid home-cards-grid--2">
           <button
             type="button"
             id="home-card-schedule"
@@ -367,6 +368,29 @@ export function HomeDashboard({
 
           <button
             type="button"
+            id="home-card-staff"
+            className="home-module-card"
+            onClick={() => onNavigate('staff')}
+          >
+            <div className="home-module-top">
+              <div className="home-module-icon home-module-icon--primary">
+                <Users size={19} />
+              </div>
+              <span className="home-module-badge tabular-nums">
+                {settings.teamMembers.length} nhân sự
+              </span>
+            </div>
+            <h3 className="home-module-title">Quản lý Nhân sự &amp; Mã QR</h3>
+            <p className="home-module-desc">
+              Danh sách ekip đầy đủ — bấm từng nhân sự để xem SĐT, Gmail, bảng lương chi tiết theo từng tháng và mã QR chuyển khoản.
+            </p>
+            <span className="home-module-cta">
+              Mở danh sách nhân sự <ArrowRight size={14} />
+            </span>
+          </button>
+
+          <button
+            type="button"
             id="home-card-gcal"
             className="home-module-card"
             onClick={() => onOpenCalendarSync(nextCalendarVoucher)}
@@ -376,7 +400,9 @@ export function HomeDashboard({
                 <CalendarCheck2 size={19} />
               </div>
               <span className="home-module-badge tabular-nums">
-                {settings.teamMembers.length} thành viên team
+                {gcalSyncStatus.pendingCount > 0
+                  ? `${gcalSyncStatus.pendingCount} buổi mới/sửa`
+                  : 'Đã đồng bộ đủ ✓'}
               </span>
             </div>
             <h3 className="home-module-title">Gửi Google Lịch &amp; Gmail Team</h3>
@@ -405,7 +431,7 @@ export function HomeDashboard({
             </div>
             <h3 className="home-module-title">Chấm công Ekip &amp; Lợi nhuận</h3>
             <p className="home-module-desc">
-              Tính cát-xê từng show, chi phí phát sinh, tổng kết bảng công cuối tháng copy gửi Zalo &amp; xuất CSV/Excel.
+              Tính cát-xê từng show, chi phí phát sinh, biểu đồ 12 tháng, tổng kết bảng công cuối tháng &amp; xuất CSV/Excel.
             </p>
             <span className="home-module-cta">
               {overview.monthCrewUnpaid > 0

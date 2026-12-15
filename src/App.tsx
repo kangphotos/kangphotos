@@ -8,6 +8,7 @@ import {
   PenSquare,
   RefreshCw,
   Settings,
+  Users,
   Wallet,
   WifiOff,
 } from 'lucide-react'
@@ -17,6 +18,7 @@ import { PayrollProfitView } from './components/PayrollProfitView'
 import { PwaInstallModal } from './components/PwaInstallModal'
 import { ShootCalendar } from './components/ShootCalendar'
 import { SmartImportModal } from './components/SmartImportModal'
+import { StaffDirectoryView } from './components/StaffDirectoryView'
 import { StudioLogo } from './components/StudioLogo'
 import { StudioSettingsView } from './components/StudioSettingsView'
 import { ToastContainer, type ToastMessage } from './components/Toast'
@@ -28,6 +30,7 @@ import type {
   LocalSyncMeta,
   ShootSession,
   StudioSettings,
+  TeamMember,
   Voucher,
   VoucherStatus,
 } from './types/studio'
@@ -77,6 +80,7 @@ const NAV_TABS: Array<{
   { id: 'editor', label: 'Tạo phiếu', icon: PenSquare },
   { id: 'vouchers', label: 'Danh sách', icon: FileSpreadsheet },
   { id: 'schedule', label: 'Lịch chụp', icon: CalendarDays },
+  { id: 'staff', label: 'Nhân sự', icon: Users },
   { id: 'payroll', label: 'Chấm công', icon: Wallet },
   { id: 'settings', label: 'Cài đặt', icon: Settings },
 ]
@@ -707,6 +711,20 @@ export function App() {
     [addToast]
   )
 
+  const handleUpdateTeamMembers = useCallback(
+    (teamMembers: TeamMember[], toastText?: string) => {
+      const nowIso = new Date().toISOString()
+      setSettings((prev) => ({ ...prev, teamMembers }))
+      setSyncMeta((prev) => ({
+        ...prev,
+        hasUserEdited: true,
+        settingsUpdatedAt: nowIso,
+      }))
+      if (toastText) addToast(toastText)
+    },
+    [addToast]
+  )
+
   const handleExportBackup = useCallback(() => {
     const payload = {
       exportedAt: new Date().toISOString(),
@@ -1167,6 +1185,18 @@ export function App() {
                 void handleSyncAllToGoogleCalendar()
               }
               onDownloadAllIcs={handleDownloadAllIcs}
+            />
+          )}
+
+          {activeTab === 'staff' && (
+            <StaffDirectoryView
+              vouchers={vouchers}
+              settings={settings}
+              onUpdateTeamMembers={handleUpdateTeamMembers}
+              onEditVoucher={handleEditVoucher}
+              onTogglePayoutPaid={handleTogglePayoutPaid}
+              onMarkMemberPaidForPeriod={handleMarkMemberPaidForPeriod}
+              onNotify={addToast}
             />
           )}
 

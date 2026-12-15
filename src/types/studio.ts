@@ -26,6 +26,11 @@ export interface TeamMember {
   email: string
   phone?: string
   defaultFee?: number // Cát-xê mặc định mỗi show (VNĐ)
+  bankBin?: string // Mã ngân hàng VietQR (VD: 'MB', 'VCB', 'TCB', 'ACB', ...)
+  bankAccountNumber?: string // Số tài khoản nhận lương
+  bankAccountName?: string // Tên chủ tài khoản
+  qrImageDataUrl?: string | null // Ảnh mã QR tự tải lên (nén nhẹ để xem offline & sync Cloud)
+  note?: string // Ghi chú nội bộ về nhân sự
 }
 
 export interface CrewPayout {
@@ -176,5 +181,6 @@ export type AppTab =
   | 'editor'
   | 'vouchers'
   | 'schedule'
+  | 'staff'
   | 'payroll'
   | 'settings'
