@@ -1466,6 +1466,212 @@ textarea {
   color: #ffffff;
 }
 
+.voucher-month-bar {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-md);
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  box-shadow: var(--shadow-card);
+}
+
+.voucher-month-bar-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.voucher-month-bar-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--ink-primary);
+}
+
+.voucher-month-active-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  background: color-mix(in srgb, var(--accent) 11%, #ffffff);
+  color: var(--accent);
+}
+
+.voucher-month-bar-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.voucher-months-strip {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.voucher-month-pill {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 7px 4px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-subtle);
+  cursor: pointer;
+  transition: background-color 0.14s ease, border-color 0.14s ease;
+}
+
+.voucher-month-pill:hover {
+  border-color: var(--border-strong);
+  background: #ffffff;
+}
+
+.voucher-month-pill.has-items {
+  background: #ffffff;
+  border-color: color-mix(in srgb, var(--accent) 30%, var(--border-hairline));
+}
+
+.voucher-month-pill.is-active {
+  background: var(--ink-primary);
+  border-color: var(--ink-primary);
+}
+
+.voucher-month-pill-label {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--ink-secondary);
+}
+
+.voucher-month-pill.has-items .voucher-month-pill-label {
+  color: var(--ink-primary);
+}
+
+.voucher-month-pill.is-active .voucher-month-pill-label {
+  color: #ffffff;
+}
+
+.voucher-month-pill-count {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--ink-muted);
+  white-space: nowrap;
+}
+
+.voucher-month-pill.has-items .voucher-month-pill-count {
+  color: var(--accent);
+}
+
+.voucher-month-pill.is-active .voucher-month-pill-count {
+  color: rgba(255, 255, 255, 0.85);
+}
+
+.voucher-month-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.voucher-month-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 12px 16px;
+  background: linear-gradient(
+    to right,
+    color-mix(in srgb, var(--accent) 6%, #ffffff),
+    #fafafa
+  );
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.voucher-month-group-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ink-primary);
+}
+
+.voucher-month-group-left svg {
+  color: var(--accent);
+  flex-shrink: 0;
+}
+
+.voucher-month-group-title {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 750;
+  letter-spacing: -0.01em;
+  color: var(--ink-primary);
+}
+
+.voucher-month-group-count {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 650;
+  background: var(--ink-primary);
+  color: #ffffff;
+}
+
+.voucher-month-group-right {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.voucher-month-stat {
+  font-size: 12.5px;
+  color: var(--ink-secondary);
+}
+
+.voucher-month-stat strong {
+  color: var(--ink-primary);
+}
+
+.voucher-month-stat strong.text-paid {
+  color: #15803d;
+}
+
+.voucher-month-stat strong.text-remaining {
+  color: var(--accent);
+}
+
+.empty-state-actions {
+  margin-top: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+@media (max-width: 980px) {
+  .voucher-months-strip {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 600px) {
+  .voucher-months-strip {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
 .table-card {
   background: var(--bg-surface);
   border: 1px solid var(--border-hairline);
