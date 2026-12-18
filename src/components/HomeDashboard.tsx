@@ -18,6 +18,7 @@ import {
 } from 'lucide-react'
 import type {
   AppTab,
+  InternalCrewLog,
   LocalSyncMeta,
   ShootSession,
   StudioSettings,
@@ -39,10 +40,11 @@ import {
   type RealtimeConnectionStatus,
   sanitizeRoomCode,
 } from '../utils/realtimeRoomSync'
+import { CustomerCrewLookup } from './CustomerCrewLookup'
 
 interface HomeDashboardProps {
   vouchers: Voucher[]
-  crewLogCount: number
+  crewLogs: InternalCrewLog[]
   activeVoucher: Voucher
   settings: StudioSettings
   syncMeta: LocalSyncMeta
@@ -58,8 +60,10 @@ interface HomeDashboardProps {
   onOpenSmartImport: () => void
   onOpenCalendarSync: (voucher: Voucher) => void
   onSyncAllToGoogleCalendar: () => void
+  onUpdateVoucherInternalNote: (voucherId: string, internalNote: string) => void
   onDriveSync: () => void
   onOpenPwaInstall: () => void
+  onNotify: (text: string, type?: 'success' | 'info' | 'error') => void
 }
 
 function formatSyncShort(iso: string | null): string {
@@ -75,7 +79,7 @@ function formatSyncShort(iso: string | null): string {
 
 export function HomeDashboard({
   vouchers,
-  crewLogCount,
+  crewLogs,
   activeVoucher,
   settings,
   syncMeta,
@@ -91,8 +95,10 @@ export function HomeDashboard({
   onOpenSmartImport,
   onOpenCalendarSync,
   onSyncAllToGoogleCalendar,
+  onUpdateVoucherInternalNote,
   onDriveSync,
   onOpenPwaInstall,
+  onNotify,
 }: HomeDashboardProps) {
   const todayISO = getTodayISO()
   const currentMonthPrefix = todayISO.slice(0, 7)
@@ -249,6 +255,18 @@ export function HomeDashboard({
         </div>
       </section>
 
+      {/* Dedicated Quick Customer Lookup for Internal Crew */}
+      <CustomerCrewLookup
+        vouchers={vouchers}
+        crewLogs={crewLogs}
+        settings={settings}
+        variant="inline"
+        onEditVoucher={onEditVoucher}
+        onOpenCalendarSync={onOpenCalendarSync}
+        onUpdateVoucherInternalNote={onUpdateVoucherInternalNote}
+        onNotify={onNotify}
+      />
+
       {/* Group 01: Phiếu Xác Nhận & Khách Hàng */}
       <section className="home-group">
         <div className="home-group-head">
@@ -380,7 +398,7 @@ export function HomeDashboard({
                 <ClipboardList size={19} />
               </div>
               <span className="home-module-badge home-module-badge--accent tabular-nums">
-                {crewLogCount > 0 ? `${crewLogCount} lưu riêng` : 'Theo tháng & ngày'}
+                {crewLogs.length > 0 ? `${crewLogs.length} lưu riêng` : 'Theo tháng & ngày'}
               </span>
             </div>
             <h3 className="home-module-title">Ekip Nội Bộ (Theo tháng &amp; ngày)</h3>

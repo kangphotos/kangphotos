@@ -49,6 +49,7 @@ interface InternalCrewViewProps {
   ) => void
   onUpdateVoucherInternalNote: (voucherId: string, internalNote: string) => void
   onEditVoucher: (voucher: Voucher) => void
+  onOpenCrewLookup: () => void
   onNotify: (text: string, type?: 'success' | 'info' | 'error') => void
 }
 
@@ -136,6 +137,7 @@ export function InternalCrewView({
   onUpdateVoucherSessions,
   onUpdateVoucherInternalNote,
   onEditVoucher,
+  onOpenCrewLookup,
   onNotify,
 }: InternalCrewViewProps) {
   const todayISO = getTodayISO()
@@ -601,6 +603,16 @@ export function InternalCrewView({
           </p>
         </div>
         <div className="header-actions-group">
+          <button
+            type="button"
+            id="btn-crew-open-lookup"
+            className="btn btn-soft"
+            onClick={onOpenCrewLookup}
+            title="Tìm kiếm nhanh khách hàng để xem thông tin nội bộ cho ekip (Ctrl+K)"
+          >
+            <Search size={15} />
+            <span>Tra cứu nhanh khách</span>
+          </button>
           <button
             type="button"
             id="btn-crew-sort-order"

@@ -8,12 +8,14 @@ import {
   Home,
   PenSquare,
   RefreshCw,
+  Search,
   Settings,
   Users,
   Wallet,
   WifiOff,
 } from 'lucide-react'
 import { CalendarSyncModal } from './components/CalendarSyncModal'
+import { CustomerCrewLookup } from './components/CustomerCrewLookup'
 import { HomeDashboard } from './components/HomeDashboard'
 import { InternalCrewView } from './components/InternalCrewView'
 import { PayrollProfitView } from './components/PayrollProfitView'
@@ -172,6 +174,7 @@ export function App() {
     string | null
   >(null)
   const [smartImportOpen, setSmartImportOpen] = useState(false)
+  const [crewLookupOpen, setCrewLookupOpen] = useState(false)
   const [pwaModalOpen, setPwaModalOpen] = useState(false)
   const [deferredInstallPrompt, setDeferredInstallPrompt] =
     useState<BeforeInstallPromptEvent | null>(null)
@@ -260,6 +263,19 @@ export function App() {
       // Ignore user cancellation
     }
   }, [deferredInstallPrompt])
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault()
+        setCrewLookupOpen((prev) => !prev)
+      } else if (e.key === 'Escape') {
+        setCrewLookupOpen(false)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [])
 
   useEffect(() => {
     saveVouchers(vouchers)
@@ -1175,6 +1191,17 @@ export function App() {
 
               <button
                 type="button"
+                id="btn-top-crew-lookup"
+                className="top-quick-search-btn"
+                onClick={() => setCrewLookupOpen(true)}
+                title="Tra cứu nhanh khách — Thông tin nội bộ cho Ekip (Ctrl+K)"
+                aria-label="Tra cứu nhanh khách cho Ekip"
+              >
+                <Search size={16} />
+              </button>
+
+              <button
+                type="button"
                 id="btn-top-drive-sync"
                 className={`drive-nav-pill ${displayRealtimeStatus === 'error' ? 'is-error' : displayRealtimeStatus === 'connected' || (hasCloudSync && driveSyncedTime) ? 'is-synced' : hasCloudSync ? 'is-ready' : ''}`}
                 disabled={isDriveSyncing}
@@ -1217,7 +1244,7 @@ export function App() {
           {activeTab === 'home' && (
             <HomeDashboard
               vouchers={vouchers}
-              crewLogCount={crewLogs.length}
+              crewLogs={crewLogs}
               activeVoucher={activeVoucher}
               settings={settings}
               syncMeta={syncMeta}
@@ -1235,8 +1262,10 @@ export function App() {
               onSyncAllToGoogleCalendar={() =>
                 void handleSyncAllToGoogleCalendar()
               }
+              onUpdateVoucherInternalNote={handleUpdateVoucherInternalNote}
               onDriveSync={() => void handleDriveSync('merge')}
               onOpenPwaInstall={() => setPwaModalOpen(true)}
+              onNotify={addToast}
             />
           )}
 
@@ -1308,6 +1337,7 @@ export function App() {
               onUpdateVoucherSessions={handleUpdateSessionsForVoucher}
               onUpdateVoucherInternalNote={handleUpdateVoucherInternalNote}
               onEditVoucher={handleEditVoucher}
+              onOpenCrewLookup={() => setCrewLookupOpen(true)}
               onNotify={addToast}
             />
           )}
@@ -1351,6 +1381,21 @@ export function App() {
           )}
         </main>
       </div>
+
+      {/* Quick Customer Internal Crew Lookup Modal (Ctrl+K) */}
+      {crewLookupOpen && (
+        <CustomerCrewLookup
+          vouchers={vouchers}
+          crewLogs={crewLogs}
+          settings={settings}
+          variant="modal"
+          onClose={() => setCrewLookupOpen(false)}
+          onEditVoucher={handleEditVoucher}
+          onOpenCalendarSync={(v) => setCalendarModalTargetId(v.id)}
+          onUpdateVoucherInternalNote={handleUpdateVoucherInternalNote}
+          onNotify={addToast}
+        />
+      )}
 
       {/* PWA Mobile App Install & Offline Guide Modal */}
       {pwaModalOpen && (
