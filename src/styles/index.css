@@ -2256,19 +2256,65 @@ textarea {
 .crew-lookup-search-row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
+  flex-wrap: wrap;
 }
 
 .crew-lookup-input-wrap {
   display: flex;
   align-items: center;
   gap: 9px;
-  width: 100%;
+  flex: 1 1 280px;
+  min-width: 240px;
   padding: 0 12px;
   border-radius: var(--radius-md);
   border: 1.5px solid var(--border-strong);
   background: #ffffff;
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.crew-lookup-filters {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.crew-lookup-filter-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 40px;
+  padding: 0 10px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-hairline);
+  background: #ffffff;
+  color: var(--ink-muted);
+  transition: border-color 0.15s ease;
+}
+
+.crew-lookup-filter-field:focus-within {
+  border-color: var(--accent);
+}
+
+.crew-lookup-filter-field input,
+.crew-lookup-filter-field select {
+  border: none;
+  background: transparent;
+  font-size: 13px;
+  color: var(--ink-primary);
+  padding: 0;
+  cursor: pointer;
+}
+
+.crew-lookup-filter-field input:focus,
+.crew-lookup-filter-field select:focus {
+  outline: none;
+}
+
+.crew-lookup-session-card.is-matched-date {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 5%, #ffffff);
 }
 
 .crew-lookup-input-wrap:focus-within {

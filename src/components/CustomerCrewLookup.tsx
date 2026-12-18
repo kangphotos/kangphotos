@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
 import {
+  Calendar,
   CalendarCheck2,
   Check,
   ClipboardList,
@@ -18,6 +19,7 @@ import type {
   InternalCrewCategory,
   InternalCrewLog,
   StudioSettings,
+  TeamMember,
   Voucher,
 } from '../types/studio'
 import {
@@ -56,6 +58,36 @@ function normalizeSearch(value: string): string {
     .trim()
 }
 
+function buildDateSearchTokens(isoDate: string): string {
+  if (!isoDate || !/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) return isoDate || ''
+  const [yyyy, mm, dd] = isoDate.split('-')
+  const dNum = String(Number(dd))
+  const mNum = String(Number(mm))
+  const yy = yyyy.slice(2)
+  return [
+    isoDate,
+    `${dd}/${mm}/${yyyy}`,
+    `${dNum}/${mNum}/${yyyy}`,
+    `${dd}/${mm}/${yy}`,
+    `${dNum}/${mNum}/${yy}`,
+    `${dd}/${mm}`,
+    `${dNum}/${mNum}`,
+    `${dd}-${mm}-${yyyy}`,
+    `${dNum}-${mNum}-${yyyy}`,
+    `${dd}-${mm}`,
+    `${dNum}-${mNum}`,
+    `${dd}.${mm}.${yyyy}`,
+    `${dNum}.${mNum}.${yyyy}`,
+    `${dd}.${mm}`,
+    `${dNum}.${mNum}`,
+    `${mm}/${yyyy}`,
+    `${mNum}/${yyyy}`,
+    `thang ${mNum}`,
+    `t${mNum}`,
+    formatFullDateVN(isoDate),
+  ].join(' ')
+}
+
 function getEarliestSessionDate(voucher: Voucher): string {
   const dated = (voucher.sessions ?? [])
     .map((s) => s.date)
@@ -73,6 +105,29 @@ function getSortedSessions(voucher: Voucher) {
   })
 }
 
+function voucherMatchesMember(
+  voucher: Voucher,
+  member: TeamMember,
+  linkedLogs: InternalCrewLog[]
+): boolean {
+  const memberNameNorm = normalizeSearch(member.name)
+  const inSessions = (voucher.sessions ?? []).some((s) =>
+    (s.assignedMemberIds ?? []).includes(member.id)
+  )
+  if (inSessions) return true
+
+  const inPayouts = (voucher.crewPayouts ?? []).some((p) => {
+    if (p.memberId && p.memberId === member.id) return true
+    if (!p.memberId && memberNameNorm) {
+      return normalizeSearch(p.memberName) === memberNameNorm
+    }
+    return false
+  })
+  if (inPayouts) return true
+
+  return linkedLogs.some((log) => log.assignedMemberIds.includes(member.id))
+}
+
 export function CustomerCrewLookup({
   vouchers,
   crewLogs,
@@ -86,6 +141,8 @@ export function CustomerCrewLookup({
 }: CustomerCrewLookupProps) {
   const todayISO = getTodayISO()
   const [query, setQuery] = useState('')
+  const [dateFilter, setDateFilter] = useState('')
+  const [memberFilterId, setMemberFilterId] = useState('all')
   const [selectedVoucherId, setSelectedVoucherId] = useState<string>('')
   const [editingNoteId, setEditingNoteId] = useState<string | null>(null)
   const [editingNoteText, setEditingNoteText] = useState('')
@@ -111,26 +168,102 @@ export function CustomerCrewLookup({
       })
   }, [vouchers, todayISO])
 
+  // Map linked standalone crew logs per voucher ID for complete photographer/note search
+  const crewLogsByVoucherId = useMemo(() => {
+    const map = new Map<string, InternalCrewLog[]>()
+    for (const log of crewLogs) {
+      if (!log.linkedVoucherId) continue
+      const list = map.get(log.linkedVoucherId) ?? []
+      list.push(log)
+      map.set(log.linkedVoucherId, list)
+    }
+    return map
+  }, [crewLogs])
+
+  const hasAnyFilter = Boolean(
+    query.trim() || dateFilter || memberFilterId !== 'all'
+  )
+
   const matches = useMemo(() => {
     const cleanQ = normalizeSearch(query)
-    if (!cleanQ) return activeVouchers
+    const tokens = cleanQ ? cleanQ.split(' ').filter(Boolean) : []
+    const filterMember =
+      memberFilterId !== 'all' ? memberById.get(memberFilterId) : undefined
+
     return activeVouchers.filter((v) => {
+      const linkedLogs = crewLogsByVoucherId.get(v.id) ?? []
+
+      // 1. Exact Event Date Filter (matches any session date, or issueDate if undated)
+      if (dateFilter) {
+        const datedSessions = (v.sessions ?? []).filter((s) => Boolean(s.date))
+        const matchesSessionDate =
+          datedSessions.length > 0
+            ? datedSessions.some((s) => s.date === dateFilter)
+            : v.issueDate === dateFilter
+        const matchesLinkedLogDate = linkedLogs.some(
+          (log) => log.date === dateFilter
+        )
+        if (!matchesSessionDate && !matchesLinkedLogDate) return false
+      }
+
+      // 2. Photographer / Crew Member Filter
+      if (filterMember && !voucherMatchesMember(v, filterMember, linkedLogs)) {
+        return false
+      }
+
+      // 3. Multi-token accent-insensitive text search (customer, phone, code, date, photographer/crew, location, internal note)
+      if (tokens.length === 0) return true
+
       const sessionHay = (v.sessions ?? [])
         .map((s) => {
-          const crewNames = (s.assignedMemberIds ?? [])
-            .map((id) => memberById.get(id)?.name || '')
+          const crewText = (s.assignedMemberIds ?? [])
+            .map((id) => {
+              const m = memberById.get(id)
+              return m ? `${m.name} ${m.role} ${m.phone || ''}` : ''
+            })
             .join(' ')
-          return `${s.title} ${s.location} ${s.date} ${crewNames}`
+          return `${s.title} ${s.location} ${buildDateSearchTokens(s.date)} ${crewText} ${s.extraAttendeeEmails || ''}`
         })
         .join(' ')
-      const haystack = normalizeSearch(
-        `${v.customerName} ${v.customerPhone} ${v.code} ${v.internalNote} ${sessionHay}`
-      )
-      return haystack.includes(cleanQ)
-    })
-  }, [activeVouchers, query, memberById])
 
-  // Auto-select single match when searching; otherwise use clicked voucher
+      const payoutCrewHay = (v.crewPayouts ?? [])
+        .map((p) => `${p.memberName} ${p.role}`)
+        .join(' ')
+
+      const linkedLogsHay = linkedLogs
+        .map((log) => {
+          const logCrew = log.assignedMemberIds
+            .map((id) => {
+              const m = memberById.get(id)
+              return m ? `${m.name} ${m.role}` : ''
+            })
+            .join(' ')
+          return `${log.title} ${log.location} ${buildDateSearchTokens(log.date)} ${logCrew} ${log.extraCrewText} ${log.content}`
+        })
+        .join(' ')
+
+      const haystack = normalizeSearch(
+        `${v.customerName} ${v.customerPhone} ${v.code} ${buildDateSearchTokens(v.issueDate)} ${v.internalNote} ${sessionHay} ${payoutCrewHay} ${linkedLogsHay}`
+      )
+
+      return tokens.every((tok) => {
+        if (/^\d{1,2}[/\-.]\d{1,2}(?:[/\-.]\d{0,4})?$/.test(tok)) {
+          const escaped = tok.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+          return new RegExp(`(?:^|[^\\d])${escaped}`).test(haystack)
+        }
+        return haystack.includes(tok)
+      })
+    })
+  }, [
+    activeVouchers,
+    query,
+    dateFilter,
+    memberFilterId,
+    memberById,
+    crewLogsByVoucherId,
+  ])
+
+  // Auto-select single match or first match when filtering by date / photographer / modal
   const activeVoucher = useMemo(() => {
     if (selectedVoucherId) {
       const found = matches.find((v) => v.id === selectedVoucherId)
@@ -139,11 +272,14 @@ export function CustomerCrewLookup({
     if (query.trim() && matches.length === 1) {
       return matches[0]
     }
+    if ((dateFilter || memberFilterId !== 'all') && matches.length > 0) {
+      return matches[0]
+    }
     if (variant === 'modal' && matches.length > 0) {
       return matches[0]
     }
     return null
-  }, [matches, selectedVoucherId, query, variant])
+  }, [matches, selectedVoucherId, query, dateFilter, memberFilterId, variant])
 
   // Standalone internal crew logs associated with the active customer/voucher
   const relatedCrewLogs = useMemo(() => {
@@ -237,6 +373,14 @@ export function CustomerCrewLookup({
     )
   }
 
+  const clearAllFilters = () => {
+    setQuery('')
+    setDateFilter('')
+    setMemberFilterId('all')
+    setSelectedVoucherId('')
+    setEditingNoteId(null)
+  }
+
   const content = (
     <div
       className={`crew-lookup-box ${variant === 'modal' ? 'crew-lookup-box--modal' : ''}`}
@@ -253,18 +397,21 @@ export function CustomerCrewLookup({
                 Tra cứu nhanh khách — Thông tin nội bộ cho Ekip
               </h2>
               <p className="crew-lookup-sub">
-                Gõ tên khách, SĐT, địa điểm hoặc bấm chọn nhanh để xem lịch chụp, phân công ekip &amp; ghi chú nội bộ (ẩn hoàn toàn bảng giá &amp; nội dung dịch vụ).
+                Tìm theo tên khách, SĐT, <strong>ngày tổ chức</strong> (VD: 20/12), <strong>người chụp / ekip</strong> hoặc địa điểm — ẩn hoàn toàn bảng giá &amp; nội dung dịch vụ.
               </p>
             </div>
           </div>
-          <span className="crew-lookup-privacy-pill" title="Không hiển thị bảng giá hay nội dung dịch vụ của khách">
+          <span
+            className="crew-lookup-privacy-pill"
+            title="Không hiển thị bảng giá hay nội dung dịch vụ của khách"
+          >
             <ShieldCheck size={13} />
             <span>Chỉ thông tin nội bộ Ekip</span>
           </span>
         </div>
       )}
 
-      {/* Search Input */}
+      {/* Search Input + Quick Event Date & Photographer Filters */}
       <div className="crew-lookup-search-row">
         <div className="crew-lookup-input-wrap">
           <Search size={16} />
@@ -281,7 +428,7 @@ export function CustomerCrewLookup({
               setQuery(e.target.value)
               setEditingNoteId(null)
             }}
-            placeholder="Nhập tên khách, số điện thoại, địa điểm hoặc mã phiếu (VD: Minh, 0968, Hải An)..."
+            placeholder="Tìm theo tên khách, SĐT, ngày tổ chức (20/12), người chụp, địa điểm..."
           />
           {query && (
             <button
@@ -297,17 +444,85 @@ export function CustomerCrewLookup({
             </button>
           )}
         </div>
+
+        <div className="crew-lookup-filters">
+          <label
+            className="crew-lookup-filter-field"
+            title="Lọc nhanh theo ngày tổ chức / ngày chụp"
+          >
+            <Calendar size={14} />
+            <input
+              id={
+                variant === 'modal'
+                  ? 'input-crew-lookup-date-modal'
+                  : 'input-crew-lookup-date'
+              }
+              type="date"
+              aria-label="Lọc theo ngày tổ chức"
+              value={dateFilter}
+              onChange={(e) => {
+                setDateFilter(e.target.value)
+                setSelectedVoucherId('')
+                setEditingNoteId(null)
+              }}
+            />
+          </label>
+
+          <label
+            className="crew-lookup-filter-field"
+            title="Lọc nhanh theo người chụp / thành viên ekip"
+          >
+            <Users size={14} />
+            <select
+              id={
+                variant === 'modal'
+                  ? 'select-crew-lookup-member-modal'
+                  : 'select-crew-lookup-member'
+              }
+              aria-label="Lọc theo người chụp"
+              value={memberFilterId}
+              onChange={(e) => {
+                setMemberFilterId(e.target.value)
+                setSelectedVoucherId('')
+                setEditingNoteId(null)
+              }}
+            >
+              <option value="all">Tất cả người chụp</option>
+              {settings.teamMembers.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.name}
+                  {m.role ? ` (${m.role})` : ''}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          {hasAnyFilter && (
+            <button
+              type="button"
+              id={
+                variant === 'modal'
+                  ? 'btn-crew-lookup-reset-modal'
+                  : 'btn-crew-lookup-reset'
+              }
+              className="btn btn-ghost btn-sm"
+              onClick={clearAllFilters}
+            >
+              Xoá lọc
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Quick Customer Chips / Search Results */}
       {matches.length === 0 ? (
         <div className="crew-lookup-empty">
-          Không tìm thấy khách hàng nào khớp “{query}”.
+          Không tìm thấy lịch / khách hàng nào khớp bộ lọc hiện tại.
         </div>
       ) : (
         <div className="crew-lookup-chips-wrap">
           <span className="crew-lookup-chips-label">
-            {query.trim()
+            {hasAnyFilter
               ? `Tìm thấy ${matches.length} khách:`
               : 'Chọn nhanh khách:'}
           </span>
@@ -325,7 +540,7 @@ export function CustomerCrewLookup({
                   className={`crew-lookup-chip ${isSelected ? 'is-selected' : ''}`}
                   onClick={() => {
                     setSelectedVoucherId((curr) =>
-                      variant === 'inline' && curr === v.id && !query.trim()
+                      variant === 'inline' && curr === v.id && !hasAnyFilter
                         ? ''
                         : v.id
                     )
@@ -433,8 +648,15 @@ export function CustomerCrewLookup({
                 ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(session.location.trim())}`
                 : null
 
+              const isMatchedDate = Boolean(
+                dateFilter && session.date === dateFilter
+              )
+
               return (
-                <div key={session.id} className="crew-lookup-session-card">
+                <div
+                  key={session.id}
+                  className={`crew-lookup-session-card ${isMatchedDate ? 'is-matched-date' : ''}`}
+                >
                   <div className="crew-lookup-session-top">
                     <div className="crew-lookup-session-title">
                       <span className="sub-card-badge">Buổi {idx + 1}</span>
@@ -636,7 +858,7 @@ export function CustomerCrewLookup({
                 Tra cứu nhanh khách — Thông tin nội bộ cho Ekip
               </h2>
               <p className="modal-subtitle">
-                Hiển thị riêng lịch chụp, địa điểm, phân công ekip &amp; ghi chú nội bộ (ẩn bảng giá và nội dung dịch vụ).
+                Tìm theo tên khách, SĐT, ngày tổ chức hoặc người chụp — hiển thị lịch chụp, địa điểm, phân công ekip &amp; ghi chú nội bộ (ẩn bảng giá và nội dung dịch vụ).
               </p>
             </div>
           </div>
