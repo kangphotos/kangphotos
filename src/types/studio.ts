@@ -75,8 +75,33 @@ export interface LocalSyncMeta {
   hasUserEdited: boolean
   settingsUpdatedAt: string
   deletedVoucherIds: Record<string, string>
+  deletedCrewLogIds?: Record<string, string>
   lastDriveSyncAt: string | null
   driveFileId: string | null
+}
+
+export type InternalCrewCategory =
+  | 'show'
+  | 'postprod'
+  | 'equipment'
+  | 'meeting'
+  | 'note'
+
+export interface InternalCrewLog {
+  id: string
+  date: string // YYYY-MM-DD
+  startTime: string // HH:mm or ''
+  endTime: string // HH:mm or ''
+  title: string
+  category: InternalCrewCategory
+  location: string
+  assignedMemberIds: string[]
+  extraCrewText: string
+  content: string
+  linkedVoucherId?: string
+  done: boolean
+  createdAt: string
+  updatedAt: string
 }
 
 export interface ShootSession {
@@ -181,6 +206,7 @@ export type AppTab =
   | 'editor'
   | 'vouchers'
   | 'schedule'
+  | 'crew'
   | 'staff'
   | 'payroll'
   | 'settings'

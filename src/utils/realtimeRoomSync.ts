@@ -1,11 +1,16 @@
-import type { LocalSyncMeta, StudioSettings, Voucher } from '../types/studio'
+import type {
+  InternalCrewLog,
+  LocalSyncMeta,
+  StudioSettings,
+  Voucher,
+} from '../types/studio'
 import {
   type CloudSyncPayload,
   type DriveSyncMode,
   type DriveSyncResult,
   mergeCloudPayloads,
 } from './googleDriveSync'
-import { sanitizeVouchers } from './storage'
+import { sanitizeCrewLogs, sanitizeVouchers } from './storage'
 
 export type RealtimeConnectionStatus =
   | 'idle'
@@ -143,12 +148,14 @@ function mapFirebaseHttpError(status: number): string {
 
 export async function syncWithRealtimeRoom(params: {
   vouchers: Voucher[]
+  crewLogs?: InternalCrewLog[]
   settings: StudioSettings
   meta: LocalSyncMeta
   mode?: DriveSyncMode
   clientInstanceId: string
 }): Promise<DriveSyncResult & { syncedAt: string }> {
   const mode = params.mode || 'merge'
+  const localCrewLogs = params.crewLogs ?? []
   const dbUrl = normalizeFirebaseDbUrl(params.settings.realtimeRoom.databaseUrl)
   const roomKey = sanitizeRoomCode(params.settings.realtimeRoom.roomCode)
 
@@ -180,9 +187,14 @@ export async function syncWithRealtimeRoom(params: {
       remotePayload = {
         ...raw,
         vouchers: sanitizeVouchers(raw.vouchers),
+        crewLogs: sanitizeCrewLogs(raw.crewLogs),
         deletedVoucherIds:
           raw.deletedVoucherIds && typeof raw.deletedVoucherIds === 'object'
             ? raw.deletedVoucherIds
+            : {},
+        deletedCrewLogIds:
+          raw.deletedCrewLogIds && typeof raw.deletedCrewLogIds === 'object'
+            ? raw.deletedCrewLogIds
             : {},
       }
     }
@@ -201,19 +213,22 @@ export async function syncWithRealtimeRoom(params: {
       params.settings
     )
     const safePulledVouchers = sanitizeVouchers(remotePayload.vouchers)
+    const safePulledCrewLogs = sanitizeCrewLogs(remotePayload.crewLogs)
     return {
       vouchers: safePulledVouchers,
+      crewLogs: safePulledCrewLogs,
       settings: pulledSettings,
       meta: {
         ...params.meta,
         hasUserEdited: true,
         settingsUpdatedAt: remotePayload.settingsUpdatedAt || nowIso,
         deletedVoucherIds: { ...(remotePayload.deletedVoucherIds || {}) },
+        deletedCrewLogIds: { ...(remotePayload.deletedCrewLogIds || {}) },
         lastDriveSyncAt: nowIso,
       },
       mode: 'pull',
       hadRemoteFile: true,
-      pulledCount: safePulledVouchers.length,
+      pulledCount: safePulledVouchers.length + safePulledCrewLogs.length,
       pushedCount: 0,
       syncedAt: remotePayload.syncedAt || nowIso,
     }
@@ -229,6 +244,8 @@ export async function syncWithRealtimeRoom(params: {
       settings: params.settings,
       vouchers: params.vouchers,
       deletedVoucherIds: params.meta.deletedVoucherIds,
+      crewLogs: localCrewLogs,
+      deletedCrewLogIds: params.meta.deletedCrewLogIds || {},
     }
     const putRes = await fetch(endpoint, {
       method: 'PUT',
@@ -240,6 +257,7 @@ export async function syncWithRealtimeRoom(params: {
     }
     return {
       vouchers: params.vouchers,
+      crewLogs: localCrewLogs,
       settings: params.settings,
       meta: {
         ...params.meta,
@@ -249,7 +267,7 @@ export async function syncWithRealtimeRoom(params: {
       mode,
       hadRemoteFile: Boolean(remotePayload),
       pulledCount: 0,
-      pushedCount: params.vouchers.length,
+      pushedCount: params.vouchers.length + localCrewLogs.length,
       syncedAt: nowIso,
     }
   }
@@ -258,6 +276,7 @@ export async function syncWithRealtimeRoom(params: {
   const merged = mergeCloudPayloads(
     {
       vouchers: params.vouchers,
+      crewLogs: localCrewLogs,
       settings: params.settings,
       meta: params.meta,
     },
@@ -280,9 +299,15 @@ export async function syncWithRealtimeRoom(params: {
   const hasNewLocalDeletion = localDeletedKeys.some(
     (id) => !remoteDeletedMap[id]
   )
+  const localDeletedCrewKeys = Object.keys(params.meta.deletedCrewLogIds || {})
+  const remoteDeletedCrewMap = remotePayload.deletedCrewLogIds || {}
+  const hasNewLocalCrewDeletion = localDeletedCrewKeys.some(
+    (id) => !remoteDeletedCrewMap[id]
+  )
   const needsRemoteWrite =
     merged.pushedCount > 0 ||
     hasNewLocalDeletion ||
+    hasNewLocalCrewDeletion ||
     (params.meta.hasUserEdited && localSettingsTime > remoteSettingsTime)
 
   if (needsRemoteWrite) {
@@ -295,6 +320,8 @@ export async function syncWithRealtimeRoom(params: {
       settings: finalSettings,
       vouchers: merged.vouchers,
       deletedVoucherIds: merged.deletedVoucherIds,
+      crewLogs: merged.crewLogs,
+      deletedCrewLogIds: merged.deletedCrewLogIds,
     }
 
     const putRes = await fetch(endpoint, {
@@ -309,12 +336,14 @@ export async function syncWithRealtimeRoom(params: {
 
   return {
     vouchers: merged.vouchers,
+    crewLogs: merged.crewLogs,
     settings: finalSettings,
     meta: {
       ...params.meta,
       hasUserEdited: true,
       settingsUpdatedAt: merged.settingsUpdatedAt || nowIso,
       deletedVoucherIds: merged.deletedVoucherIds,
+      deletedCrewLogIds: merged.deletedCrewLogIds,
       lastDriveSyncAt: nowIso,
     },
     mode: 'merge',

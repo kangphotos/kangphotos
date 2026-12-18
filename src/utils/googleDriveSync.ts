@@ -1,10 +1,19 @@
-import type { LocalSyncMeta, StudioSettings, Voucher } from '../types/studio'
+import type {
+  InternalCrewLog,
+  LocalSyncMeta,
+  StudioSettings,
+  Voucher,
+} from '../types/studio'
 import {
   DRIVE_APPDATA_SCOPE,
   hasActiveGoogleSession,
   requestGoogleAccessToken,
 } from './googleCalendar'
-import { DEFAULT_STUDIO_SETTINGS, sanitizeVouchers } from './storage'
+import {
+  DEFAULT_STUDIO_SETTINGS,
+  sanitizeCrewLogs,
+  sanitizeVouchers,
+} from './storage'
 
 const DRIVE_SYNC_FILENAME = 'kangphotos-studio-sync.json'
 
@@ -16,12 +25,15 @@ export interface CloudSyncPayload {
   settings: StudioSettings
   vouchers: Voucher[]
   deletedVoucherIds: Record<string, string>
+  crewLogs?: InternalCrewLog[]
+  deletedCrewLogIds?: Record<string, string>
 }
 
 export type DriveSyncMode = 'merge' | 'pull' | 'push'
 
 export interface DriveSyncResult {
   vouchers: Voucher[]
+  crewLogs: InternalCrewLog[]
   settings: StudioSettings
   meta: LocalSyncMeta
   mode: DriveSyncMode
@@ -114,21 +126,24 @@ function preserveGoogleEventLinks(winner: Voucher, loser: Voucher): Voucher {
 }
 
 /**
- * Deterministic two-way merge between local device and Google Drive cloud payload.
- * Respects per-voucher updatedAt timestamps and deletedVoucherIds tombstones.
+ * Deterministic two-way merge between local device and cloud payload.
+ * Respects per-item updatedAt timestamps and deletion tombstones for both vouchers and internal crew logs.
  */
 export function mergeCloudPayloads(
   local: {
     vouchers: Voucher[]
+    crewLogs?: InternalCrewLog[]
     settings: StudioSettings
     meta: LocalSyncMeta
   },
   remote: CloudSyncPayload
 ): {
   vouchers: Voucher[]
+  crewLogs: InternalCrewLog[]
   settings: StudioSettings
   settingsUpdatedAt: string
   deletedVoucherIds: Record<string, string>
+  deletedCrewLogIds: Record<string, string>
   pulledCount: number
   pushedCount: number
 } {
@@ -139,17 +154,21 @@ export function mergeCloudPayloads(
 
   const safeRemoteVouchers = sanitizeVouchers(remote.vouchers)
   const safeLocalVouchers = sanitizeVouchers(local.vouchers)
+  const safeRemoteCrewLogs = sanitizeCrewLogs(remote.crewLogs)
+  const safeLocalCrewLogs = sanitizeCrewLogs(local.crewLogs ?? [])
 
   // If this device is fresh/unedited (only initial sample data), adopt cloud cleanly
   if (!local.meta.hasUserEdited) {
     const adoptedSettings = hydrateSettings(remote.settings, clientId)
     return {
       vouchers: safeRemoteVouchers,
+      crewLogs: safeRemoteCrewLogs,
       settings: adoptedSettings,
       settingsUpdatedAt:
         remote.settingsUpdatedAt || remote.syncedAt || new Date().toISOString(),
       deletedVoucherIds: { ...(remote.deletedVoucherIds || {}) },
-      pulledCount: safeRemoteVouchers.length,
+      deletedCrewLogIds: { ...(remote.deletedCrewLogIds || {}) },
+      pulledCount: safeRemoteVouchers.length + safeRemoteCrewLogs.length,
       pushedCount: 0,
     }
   }
@@ -161,6 +180,17 @@ export function mergeCloudPayloads(
   for (const [id, delIso] of Object.entries(local.meta.deletedVoucherIds)) {
     if (safeTimestamp(delIso) > safeTimestamp(mergedDeleted[id])) {
       mergedDeleted[id] = delIso
+    }
+  }
+
+  const mergedDeletedCrew: Record<string, string> = {
+    ...(remote.deletedCrewLogIds || {}),
+  }
+  for (const [id, delIso] of Object.entries(
+    local.meta.deletedCrewLogIds || {}
+  )) {
+    if (safeTimestamp(delIso) > safeTimestamp(mergedDeletedCrew[id])) {
+      mergedDeletedCrew[id] = delIso
     }
   }
 
@@ -211,6 +241,55 @@ export function mergeCloudPayloads(
       safeTimestamp(b.updatedAt) - safeTimestamp(a.updatedAt)
   )
 
+  // Merge standalone internal crew logs
+  const localCrewMap = new Map<string, InternalCrewLog>()
+  for (const item of safeLocalCrewLogs) localCrewMap.set(item.id, item)
+
+  const remoteCrewMap = new Map<string, InternalCrewLog>()
+  for (const item of safeRemoteCrewLogs) remoteCrewMap.set(item.id, item)
+
+  const allCrewIds = new Set<string>([
+    ...localCrewMap.keys(),
+    ...remoteCrewMap.keys(),
+  ])
+  const mergedCrewLogs: InternalCrewLog[] = []
+
+  for (const id of allCrewIds) {
+    const lc = localCrewMap.get(id)
+    const rc = remoteCrewMap.get(id)
+    const delTs = safeTimestamp(mergedDeletedCrew[id])
+
+    const lTs = lc ? safeTimestamp(lc.updatedAt || lc.createdAt) : 0
+    const rTs = rc ? safeTimestamp(rc.updatedAt || rc.createdAt) : 0
+
+    if (delTs > 0 && delTs >= lTs && delTs >= rTs) {
+      continue
+    }
+
+    if (lc && !rc) {
+      mergedCrewLogs.push(lc)
+      pushedCount += 1
+    } else if (!lc && rc) {
+      mergedCrewLogs.push(rc)
+      pulledCount += 1
+    } else if (lc && rc) {
+      if (rTs > lTs) {
+        mergedCrewLogs.push(rc)
+        pulledCount += 1
+      } else {
+        mergedCrewLogs.push(lc)
+        if (lTs > rTs) pushedCount += 1
+      }
+    }
+  }
+
+  mergedCrewLogs.sort(
+    (a, b) =>
+      b.date.localeCompare(a.date) ||
+      (a.startTime || '').localeCompare(b.startTime || '') ||
+      safeTimestamp(b.updatedAt) - safeTimestamp(a.updatedAt)
+  )
+
   const localSettingsTs = safeTimestamp(local.meta.settingsUpdatedAt)
   const remoteSettingsTs = safeTimestamp(
     remote.settingsUpdatedAt || remote.syncedAt
@@ -226,9 +305,11 @@ export function mergeCloudPayloads(
 
   return {
     vouchers: mergedVouchers,
+    crewLogs: mergedCrewLogs,
     settings: finalSettings,
     settingsUpdatedAt: finalSettingsUpdatedAt,
     deletedVoucherIds: mergedDeleted,
+    deletedCrewLogIds: mergedDeletedCrew,
     pulledCount,
     pushedCount,
   }
@@ -280,10 +361,15 @@ async function downloadDrivePayload(
     syncedAt: parsed.syncedAt || new Date().toISOString(),
     settingsUpdatedAt: parsed.settingsUpdatedAt || parsed.syncedAt || '',
     settings: hydrateSettings(parsed.settings, ''),
-    vouchers: Array.isArray(parsed.vouchers) ? parsed.vouchers : [],
+    vouchers: sanitizeVouchers(parsed.vouchers),
+    crewLogs: sanitizeCrewLogs(parsed.crewLogs),
     deletedVoucherIds:
       parsed.deletedVoucherIds && typeof parsed.deletedVoucherIds === 'object'
         ? parsed.deletedVoucherIds
+        : {},
+    deletedCrewLogIds:
+      parsed.deletedCrewLogIds && typeof parsed.deletedCrewLogIds === 'object'
+        ? parsed.deletedCrewLogIds
         : {},
   }
 }
@@ -341,12 +427,14 @@ async function uploadDrivePayload(
 
 export async function syncWithGoogleDrive(params: {
   vouchers: Voucher[]
+  crewLogs?: InternalCrewLog[]
   settings: StudioSettings
   meta: LocalSyncMeta
   mode?: DriveSyncMode
   silentOnly?: boolean
 }): Promise<DriveSyncResult> {
   const mode = params.mode || 'merge'
+  const localCrewLogs = params.crewLogs ?? []
   const clientId = params.settings.googleCalendar.clientId.trim()
   if (!clientId) {
     throw new Error(
@@ -385,19 +473,22 @@ export async function syncWithGoogleDrive(params: {
       )
     }
     const pulledSettings = hydrateSettings(remotePayload.settings, clientId)
+    const pulledCrewLogs = sanitizeCrewLogs(remotePayload.crewLogs)
     return {
       vouchers: remotePayload.vouchers,
+      crewLogs: pulledCrewLogs,
       settings: pulledSettings,
       meta: {
         hasUserEdited: true,
         settingsUpdatedAt: remotePayload.settingsUpdatedAt || nowIso,
         deletedVoucherIds: { ...remotePayload.deletedVoucherIds },
+        deletedCrewLogIds: { ...(remotePayload.deletedCrewLogIds || {}) },
         lastDriveSyncAt: nowIso,
         driveFileId: fileId,
       },
       mode: 'pull',
       hadRemoteFile: true,
-      pulledCount: remotePayload.vouchers.length,
+      pulledCount: remotePayload.vouchers.length + pulledCrewLogs.length,
       pushedCount: 0,
     }
   }
@@ -411,10 +502,13 @@ export async function syncWithGoogleDrive(params: {
       settings: params.settings,
       vouchers: params.vouchers,
       deletedVoucherIds: params.meta.deletedVoucherIds,
+      crewLogs: localCrewLogs,
+      deletedCrewLogIds: params.meta.deletedCrewLogIds || {},
     }
     const savedId = await uploadDrivePayload(token, payload, fileId)
     return {
       vouchers: params.vouchers,
+      crewLogs: localCrewLogs,
       settings: params.settings,
       meta: {
         ...params.meta,
@@ -425,7 +519,7 @@ export async function syncWithGoogleDrive(params: {
       mode,
       hadRemoteFile: Boolean(remotePayload),
       pulledCount: 0,
-      pushedCount: params.vouchers.length,
+      pushedCount: params.vouchers.length + localCrewLogs.length,
     }
   }
 
@@ -433,6 +527,7 @@ export async function syncWithGoogleDrive(params: {
   const merged = mergeCloudPayloads(
     {
       vouchers: params.vouchers,
+      crewLogs: localCrewLogs,
       settings: params.settings,
       meta: params.meta,
     },
@@ -447,17 +542,21 @@ export async function syncWithGoogleDrive(params: {
     settings: merged.settings,
     vouchers: merged.vouchers,
     deletedVoucherIds: merged.deletedVoucherIds,
+    crewLogs: merged.crewLogs,
+    deletedCrewLogIds: merged.deletedCrewLogIds,
   }
 
   const savedId = await uploadDrivePayload(token, mergedPayload, fileId)
 
   return {
     vouchers: merged.vouchers,
+    crewLogs: merged.crewLogs,
     settings: merged.settings,
     meta: {
       hasUserEdited: true,
       settingsUpdatedAt: merged.settingsUpdatedAt || nowIso,
       deletedVoucherIds: merged.deletedVoucherIds,
+      deletedCrewLogIds: merged.deletedCrewLogIds,
       lastDriveSyncAt: nowIso,
       driveFileId: savedId,
     },

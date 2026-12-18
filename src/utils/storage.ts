@@ -1,5 +1,7 @@
 import type {
   GoogleCalendarSettings,
+  InternalCrewCategory,
+  InternalCrewLog,
   LocalSyncMeta,
   RealtimeRoomSettings,
   ServicePreset,
@@ -11,6 +13,7 @@ import { generateId, getTodayISO } from './format'
 
 const SETTINGS_KEY = 'kangphotos_studio_settings_v2'
 const VOUCHERS_KEY = 'kangphotos_studio_vouchers_v2'
+const CREW_LOGS_KEY = 'kangphotos_studio_crew_logs_v1'
 const SYNC_META_KEY = 'kangphotos_studio_sync_meta_v2'
 
 export const DEFAULT_GOOGLE_CALENDAR_SETTINGS: GoogleCalendarSettings = {
@@ -36,6 +39,7 @@ export const DEFAULT_SYNC_META: LocalSyncMeta = {
   hasUserEdited: false,
   settingsUpdatedAt: '1970-01-01T00:00:00.000Z',
   deletedVoucherIds: {},
+  deletedCrewLogIds: {},
   lastDriveSyncAt: null,
   driveFileId: null,
 }
@@ -672,6 +676,70 @@ export function saveVouchers(vouchers: Voucher[]): void {
   localStorage.setItem(VOUCHERS_KEY, JSON.stringify(vouchers))
 }
 
+const VALID_CREW_CATEGORIES = new Set<string>([
+  'show',
+  'postprod',
+  'equipment',
+  'meeting',
+  'note',
+])
+
+export function sanitizeCrewLog(raw: unknown): InternalCrewLog | null {
+  if (!raw || typeof raw !== 'object') return null
+  const c = raw as Partial<InternalCrewLog>
+  const today = getTodayISO()
+  const nowIso = new Date().toISOString()
+  const category: InternalCrewCategory =
+    typeof c.category === 'string' && VALID_CREW_CATEGORIES.has(c.category)
+      ? (c.category as InternalCrewCategory)
+      : 'note'
+
+  return {
+    id: typeof c.id === 'string' && c.id ? c.id : generateId(),
+    date: typeof c.date === 'string' && c.date ? c.date : today,
+    startTime: typeof c.startTime === 'string' ? c.startTime : '',
+    endTime: typeof c.endTime === 'string' ? c.endTime : '',
+    title: typeof c.title === 'string' ? c.title : '',
+    category,
+    location: typeof c.location === 'string' ? c.location : '',
+    assignedMemberIds: toSafeArray<string>(c.assignedMemberIds).filter(
+      (id): id is string => typeof id === 'string' && Boolean(id)
+    ),
+    extraCrewText: typeof c.extraCrewText === 'string' ? c.extraCrewText : '',
+    content: typeof c.content === 'string' ? c.content : '',
+    linkedVoucherId:
+      typeof c.linkedVoucherId === 'string' && c.linkedVoucherId
+        ? c.linkedVoucherId
+        : undefined,
+    done: Boolean(c.done),
+    createdAt:
+      typeof c.createdAt === 'string' && c.createdAt ? c.createdAt : nowIso,
+    updatedAt:
+      typeof c.updatedAt === 'string' && c.updatedAt ? c.updatedAt : nowIso,
+  }
+}
+
+export function sanitizeCrewLogs(raw: unknown): InternalCrewLog[] {
+  return toSafeArray<unknown>(raw)
+    .map((item) => sanitizeCrewLog(item))
+    .filter((item): item is InternalCrewLog => item !== null)
+}
+
+export function loadCrewLogs(): InternalCrewLog[] {
+  try {
+    const raw = localStorage.getItem(CREW_LOGS_KEY)
+    if (!raw) return []
+    const parsed = JSON.parse(raw)
+    return sanitizeCrewLogs(parsed)
+  } catch {
+    return []
+  }
+}
+
+export function saveCrewLogs(logs: InternalCrewLog[]): void {
+  localStorage.setItem(CREW_LOGS_KEY, JSON.stringify(logs))
+}
+
 export function loadSyncMeta(): LocalSyncMeta {
   try {
     const raw = localStorage.getItem(SYNC_META_KEY)
@@ -683,6 +751,10 @@ export function loadSyncMeta(): LocalSyncMeta {
       deletedVoucherIds:
         parsed.deletedVoucherIds && typeof parsed.deletedVoucherIds === 'object'
           ? parsed.deletedVoucherIds
+          : {},
+      deletedCrewLogIds:
+        parsed.deletedCrewLogIds && typeof parsed.deletedCrewLogIds === 'object'
+          ? parsed.deletedCrewLogIds
           : {},
     }
   } catch {

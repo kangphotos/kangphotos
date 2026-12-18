@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   CalendarDays,
+  ClipboardList,
   Cloud,
   CloudCheck,
   FileSpreadsheet,
@@ -14,6 +15,7 @@ import {
 } from 'lucide-react'
 import { CalendarSyncModal } from './components/CalendarSyncModal'
 import { HomeDashboard } from './components/HomeDashboard'
+import { InternalCrewView } from './components/InternalCrewView'
 import { PayrollProfitView } from './components/PayrollProfitView'
 import { PwaInstallModal } from './components/PwaInstallModal'
 import { ShootCalendar } from './components/ShootCalendar'
@@ -27,6 +29,7 @@ import { VoucherList } from './components/VoucherList'
 import { VoucherPreview } from './components/VoucherPreview'
 import type {
   AppTab,
+  InternalCrewLog,
   LocalSyncMeta,
   ShootSession,
   StudioSettings,
@@ -62,10 +65,13 @@ import {
 import {
   createBlankVoucher,
   DEFAULT_STUDIO_SETTINGS,
+  loadCrewLogs,
   loadStudioSettings,
   loadSyncMeta,
   loadVouchers,
+  sanitizeCrewLogs,
   sanitizeVouchers,
+  saveCrewLogs,
   saveStudioSettings,
   saveSyncMeta,
   saveVouchers,
@@ -80,6 +86,7 @@ const NAV_TABS: Array<{
   { id: 'editor', label: 'Tạo phiếu', icon: PenSquare },
   { id: 'vouchers', label: 'Danh sách', icon: FileSpreadsheet },
   { id: 'schedule', label: 'Lịch chụp', icon: CalendarDays },
+  { id: 'crew', label: 'Ekip nội bộ', icon: ClipboardList },
   { id: 'staff', label: 'Nhân sự', icon: Users },
   { id: 'payroll', label: 'Chấm công', icon: Wallet },
   { id: 'settings', label: 'Cài đặt', icon: Settings },
@@ -134,6 +141,9 @@ export function App() {
   })
   const [vouchers, setVouchers] = useState<Voucher[]>(() =>
     loadVouchers(loadStudioSettings())
+  )
+  const [crewLogs, setCrewLogs] = useState<InternalCrewLog[]>(() =>
+    loadCrewLogs()
   )
   const [syncMeta, setSyncMeta] = useState<LocalSyncMeta>(() => loadSyncMeta())
   const [activeTab, setActiveTab] = useState<AppTab>('home')
@@ -256,6 +266,10 @@ export function App() {
   }, [vouchers])
 
   useEffect(() => {
+    saveCrewLogs(crewLogs)
+  }, [crewLogs])
+
+  useEffect(() => {
     saveStudioSettings(settings)
   }, [settings])
 
@@ -309,6 +323,7 @@ export function App() {
         if (useRoom) {
           const result = await syncWithRealtimeRoom({
             vouchers,
+            crewLogs,
             settings: effectiveSettings,
             meta: syncMeta,
             mode,
@@ -316,6 +331,7 @@ export function App() {
           })
           setRealtimeStatus('connected')
           setVouchers(result.vouchers)
+          setCrewLogs(result.crewLogs)
           setSettings(result.settings)
           setSyncMeta(result.meta)
 
@@ -350,6 +366,7 @@ export function App() {
         } else {
           const result = await syncWithGoogleDrive({
             vouchers,
+            crewLogs,
             settings: effectiveSettings,
             meta: syncMeta,
             mode,
@@ -357,6 +374,7 @@ export function App() {
           })
 
           setVouchers(result.vouchers)
+          setCrewLogs(result.crewLogs)
           setSettings(result.settings)
           setSyncMeta(result.meta)
 
@@ -403,7 +421,7 @@ export function App() {
         setIsDriveSyncing(false)
       }
     },
-    [settings, vouchers, syncMeta, addToast]
+    [settings, vouchers, crewLogs, syncMeta, addToast]
   )
 
   // Clean ?roomdb, ?room, ?gclient query params after initial capture
@@ -725,6 +743,91 @@ export function App() {
     [addToast]
   )
 
+  const handleSaveCrewLog = useCallback(
+    (log: InternalCrewLog, isNew: boolean) => {
+      setCrewLogs((prev) => {
+        const exists = prev.some((item) => item.id === log.id)
+        if (exists) {
+          return prev.map((item) => (item.id === log.id ? log : item))
+        }
+        return [log, ...prev]
+      })
+      setSyncMeta((prev) => {
+        const nextDeleted = { ...(prev.deletedCrewLogIds || {}) }
+        delete nextDeleted[log.id]
+        return {
+          ...prev,
+          hasUserEdited: true,
+          deletedCrewLogIds: nextDeleted,
+        }
+      })
+      addToast(
+        isNew
+          ? `Đã lưu thông tin ekip nội bộ: ${log.title}`
+          : `Đã cập nhật mục ekip: ${log.title}`
+      )
+    },
+    [addToast]
+  )
+
+  const handleDeleteCrewLog = useCallback(
+    (id: string) => {
+      const nowIso = new Date().toISOString()
+      const target = crewLogs.find((item) => item.id === id)
+      setCrewLogs((prev) => prev.filter((item) => item.id !== id))
+      setSyncMeta((prev) => ({
+        ...prev,
+        hasUserEdited: true,
+        deletedCrewLogIds: {
+          ...(prev.deletedCrewLogIds || {}),
+          [id]: nowIso,
+        },
+      }))
+      if (target) {
+        addToast(`Đã xoá mục ekip "${target.title}"`, 'info')
+      }
+    },
+    [crewLogs, addToast]
+  )
+
+  const handleToggleCrewLogDone = useCallback(
+    (id: string, done: boolean) => {
+      const nowIso = new Date().toISOString()
+      setCrewLogs((prev) =>
+        prev.map((item) =>
+          item.id === id ? { ...item, done, updatedAt: nowIso } : item
+        )
+      )
+      setSyncMeta((prev) => ({ ...prev, hasUserEdited: true }))
+      addToast(
+        done ? 'Đã đánh dấu hoàn thành mục ekip!' : 'Đã chuyển về đang chờ',
+        'info'
+      )
+    },
+    [addToast]
+  )
+
+  const handleUpdateVoucherInternalNote = useCallback(
+    (voucherId: string, internalNote: string) => {
+      const nowIso = new Date().toISOString()
+      setVouchers((prev) =>
+        prev.map((v) =>
+          v.id === voucherId ? { ...v, internalNote, updatedAt: nowIso } : v
+        )
+      )
+      if (activeVoucher.id === voucherId) {
+        setActiveVoucher((prev) => ({
+          ...prev,
+          internalNote,
+          updatedAt: nowIso,
+        }))
+      }
+      setSyncMeta((prev) => ({ ...prev, hasUserEdited: true }))
+      addToast('Đã cập nhật ghi chú nội bộ cho ekip!')
+    },
+    [activeVoucher.id, addToast]
+  )
+
   const handleExportBackup = useCallback(() => {
     const payload = {
       exportedAt: new Date().toISOString(),
@@ -732,6 +835,7 @@ export function App() {
       version: 2,
       settings,
       vouchers,
+      crewLogs,
     }
     const blob = new Blob([JSON.stringify(payload, null, 2)], {
       type: 'application/json',
@@ -745,7 +849,7 @@ export function App() {
     document.body.removeChild(link)
     URL.revokeObjectURL(url)
     addToast('Đã tải xuống tệp sao lưu JSON')
-  }, [settings, vouchers, addToast])
+  }, [settings, vouchers, crewLogs, addToast])
 
   const handleImportBackup = useCallback(
     (file: File) => {
@@ -755,6 +859,7 @@ export function App() {
           const parsed = JSON.parse(String(reader.result || '{}')) as {
             settings?: Partial<StudioSettings>
             vouchers?: Voucher[]
+            crewLogs?: InternalCrewLog[]
           }
           if (parsed.vouchers !== undefined) {
             const safeList = sanitizeVouchers(parsed.vouchers)
@@ -762,6 +867,9 @@ export function App() {
             if (safeList.length > 0) {
               setActiveVoucher(safeList[0])
             }
+          }
+          if (parsed.crewLogs !== undefined) {
+            setCrewLogs(sanitizeCrewLogs(parsed.crewLogs))
           }
           if (parsed.settings && typeof parsed.settings === 'object') {
             setSettings((prev) => ({
@@ -1109,6 +1217,7 @@ export function App() {
           {activeTab === 'home' && (
             <HomeDashboard
               vouchers={vouchers}
+              crewLogCount={crewLogs.length}
               activeVoucher={activeVoucher}
               settings={settings}
               syncMeta={syncMeta}
@@ -1185,6 +1294,21 @@ export function App() {
                 void handleSyncAllToGoogleCalendar()
               }
               onDownloadAllIcs={handleDownloadAllIcs}
+            />
+          )}
+
+          {activeTab === 'crew' && (
+            <InternalCrewView
+              vouchers={vouchers}
+              crewLogs={crewLogs}
+              settings={settings}
+              onSaveCrewLog={handleSaveCrewLog}
+              onDeleteCrewLog={handleDeleteCrewLog}
+              onToggleCrewLogDone={handleToggleCrewLogDone}
+              onUpdateVoucherSessions={handleUpdateSessionsForVoucher}
+              onUpdateVoucherInternalNote={handleUpdateVoucherInternalNote}
+              onEditVoucher={handleEditVoucher}
+              onNotify={addToast}
             />
           )}
 

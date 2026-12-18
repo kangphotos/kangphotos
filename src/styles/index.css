@@ -149,13 +149,13 @@ textarea {
 .nav-tab {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 8px 11px;
+  gap: 5px;
+  padding: 7px 10px;
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--ink-secondary);
-  font-size: 13.5px;
+  font-size: 13px;
   font-weight: 500;
   white-space: nowrap;
   cursor: pointer;
@@ -1670,6 +1670,482 @@ textarea {
   .voucher-months-strip {
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }
+}
+
+/* ==========================================================================
+   INTERNAL CREW LOGS (EKIP NỘI BỘ THEO THÁNG & NGÀY RIÊNG)
+   ========================================================================== */
+
+.crew-day-filter-row {
+  padding-top: 10px;
+  border-top: 1px dashed var(--border-hairline);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.crew-day-picker-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.crew-day-filter-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 650;
+  color: var(--ink-secondary);
+}
+
+.crew-date-input {
+  height: 32px;
+  padding: 0 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-hairline);
+  background: #ffffff;
+  font-size: 12.5px;
+  color: var(--ink-primary);
+}
+
+.crew-day-chips {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.crew-day-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border-hairline);
+  background: #ffffff;
+  color: var(--ink-primary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.crew-day-chip:hover {
+  border-color: var(--accent);
+}
+
+.crew-day-chip.is-active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+
+.crew-day-chip-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 17px;
+  padding: 0 5px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+  background: var(--bg-muted);
+  color: var(--ink-secondary);
+}
+
+.crew-day-chip.is-active .crew-day-chip-count {
+  background: rgba(255, 255, 255, 0.25);
+  color: #ffffff;
+}
+
+.crew-filter-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.crew-member-select {
+  height: 34px;
+  padding: 0 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-hairline);
+  background: #ffffff;
+  font-size: 12.5px;
+  color: var(--ink-primary);
+}
+
+.crew-month-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.crew-month-section {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  box-shadow: var(--shadow-card);
+}
+
+.crew-month-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 13px 18px;
+  background: linear-gradient(
+    to right,
+    color-mix(in srgb, var(--accent) 8%, #ffffff),
+    #fafafa
+  );
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.crew-days-stack {
+  display: flex;
+  flex-direction: column;
+}
+
+.crew-day-block {
+  padding: 16px 18px;
+  border-bottom: 1px solid var(--border-hairline);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.crew-day-block:last-child {
+  border-bottom: none;
+}
+
+.crew-day-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.crew-day-header-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  flex-wrap: wrap;
+}
+
+.crew-day-date-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 3px 9px;
+  border-radius: 8px;
+  background: var(--ink-primary);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.crew-day-title {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 700;
+  color: var(--ink-primary);
+}
+
+.crew-day-count {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ink-muted);
+  background: var(--bg-muted);
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+
+.crew-day-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.crew-cards-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.crew-item-card {
+  border: 1px solid var(--border-hairline);
+  border-left: 3px solid var(--ink-primary);
+  border-radius: var(--radius-md);
+  background: #ffffff;
+  padding: 13px 15px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.crew-item-card--log {
+  border-left-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 2%, #ffffff);
+}
+
+.crew-item-card--log.is-done {
+  opacity: 0.78;
+  border-left-color: #16a34a;
+}
+
+.crew-item-card--voucher {
+  border-left-color: #27272a;
+}
+
+.crew-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.crew-card-badges {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.crew-cat-pill,
+.crew-source-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.crew-cat--show {
+  background: color-mix(in srgb, var(--accent) 13%, #ffffff);
+  color: var(--accent);
+}
+
+.crew-cat--postprod {
+  background: #e0f2fe;
+  color: #0369a1;
+}
+
+.crew-cat--equipment {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.crew-cat--meeting {
+  background: #ede9fe;
+  color: #5b21b6;
+}
+
+.crew-cat--note {
+  background: #f4f4f5;
+  color: #3f3f46;
+}
+
+.crew-source-pill--log {
+  background: #fdf2f8;
+  color: #9d174d;
+  border: 1px solid #fbcfe8;
+}
+
+.crew-source-pill--voucher {
+  background: #f4f4f5;
+  color: #3f3f46;
+  border: 1px solid #e4e4e7;
+}
+
+.crew-meta-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--ink-secondary);
+}
+
+.crew-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.crew-card-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--ink-primary);
+}
+
+.crew-voucher-title-row {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.crew-card-title-btn {
+  font-size: 15px;
+}
+
+.crew-voucher-code {
+  font-size: 12px;
+  color: var(--ink-muted);
+}
+
+.crew-card-members,
+.crew-inline-assign {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  color: var(--ink-secondary);
+}
+
+.crew-inline-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-muted);
+}
+
+.crew-member-tags {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.crew-member-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  background: var(--bg-muted);
+  color: var(--ink-primary);
+}
+
+.crew-member-tag--extra {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.crew-card-content {
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+  font-size: 13px;
+  color: var(--ink-primary);
+  line-height: 1.55;
+  white-space: pre-line;
+}
+
+.crew-linked-voucher {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--ink-muted);
+}
+
+.crew-internal-note-area {
+  padding: 9px 12px;
+  border-radius: var(--radius-sm);
+  background: #fdf6fe;
+  border: 1px solid color-mix(in srgb, var(--accent) 20%, #ffffff);
+}
+
+.crew-inline-note-display {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.crew-inline-note-text {
+  font-size: 12.5px;
+  color: var(--ink-primary);
+  line-height: 1.5;
+  white-space: pre-line;
+}
+
+.crew-note-empty {
+  color: var(--ink-muted);
+  font-style: italic;
+}
+
+.crew-inline-note-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.crew-inline-note-editor textarea {
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  font-size: 13px;
+  font-family: inherit;
+  background: #ffffff;
+}
+
+.crew-inline-note-btns {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.crew-payout-strip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.crew-payout-strip-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ink-muted);
+}
+
+.crew-payout-pills {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.crew-payout-pill {
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: #fffbeb;
+  color: #92400e;
+  border: 1px solid #fde68a;
+}
+
+.crew-payout-pill.is-paid {
+  background: #dcfce7;
+  color: #166534;
+  border-color: #bbf7d0;
 }
 
 .table-card {

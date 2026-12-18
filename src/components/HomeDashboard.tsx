@@ -3,6 +3,7 @@ import {
   ArrowRight,
   CalendarCheck2,
   CalendarDays,
+  ClipboardList,
   Cloud,
   CloudCheck,
   FilePlus2,
@@ -41,6 +42,7 @@ import {
 
 interface HomeDashboardProps {
   vouchers: Voucher[]
+  crewLogCount: number
   activeVoucher: Voucher
   settings: StudioSettings
   syncMeta: LocalSyncMeta
@@ -73,6 +75,7 @@ function formatSyncShort(iso: string | null): string {
 
 export function HomeDashboard({
   vouchers,
+  crewLogCount,
   activeVoucher,
   settings,
   syncMeta,
@@ -363,6 +366,29 @@ export function HomeDashboard({
             </p>
             <span className="home-module-cta">
               Mở lịch tháng <ArrowRight size={14} />
+            </span>
+          </button>
+
+          <button
+            type="button"
+            id="home-card-crew"
+            className="home-module-card"
+            onClick={() => onNavigate('crew')}
+          >
+            <div className="home-module-top">
+              <div className="home-module-icon home-module-icon--accent">
+                <ClipboardList size={19} />
+              </div>
+              <span className="home-module-badge home-module-badge--accent tabular-nums">
+                {crewLogCount > 0 ? `${crewLogCount} lưu riêng` : 'Theo tháng & ngày'}
+              </span>
+            </div>
+            <h3 className="home-module-title">Ekip Nội Bộ (Theo tháng &amp; ngày)</h3>
+            <p className="home-module-desc">
+              Lưu riêng thông tin phân công ekip, ghi chú hậu trường, thiết bị &amp; điều phối từng buổi — sắp xếp rõ ràng theo từng tháng và từng ngày riêng.
+            </p>
+            <span className="home-module-cta">
+              Mở mục Ekip nội bộ <ArrowRight size={14} />
             </span>
           </button>
 
