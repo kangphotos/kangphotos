@@ -150,7 +150,7 @@ export function InternalCrewView({
   )
   const [memberFilterId, setMemberFilterId] = useState<string>('all')
   const [query, setQuery] = useState('')
-  const [sortDesc, setSortDesc] = useState(true)
+  const [sortDesc, setSortDesc] = useState(false)
 
   // Inline note editing for voucher-session cards
   const [editingNoteVoucherId, setEditingNoteVoucherId] = useState<
@@ -374,11 +374,7 @@ export function InternalCrewView({
       })
     }
 
-    groups.sort((a, b) =>
-      sortDesc
-        ? b.monthKey.localeCompare(a.monthKey)
-        : a.monthKey.localeCompare(b.monthKey)
-    )
+    groups.sort((a, b) => b.monthKey.localeCompare(a.monthKey))
 
     return groups
   }, [filteredItems, sortDesc, todayYear])
@@ -613,7 +609,9 @@ export function InternalCrewView({
             title="Đảo chiều sắp xếp ngày"
           >
             <ArrowUpDown size={15} />
-            <span>{sortDesc ? 'Ngày mới → cũ' : 'Ngày cũ → mới'}</span>
+            <span>
+              {sortDesc ? 'Cuối tháng → Đầu tháng' : 'Đầu tháng → Cuối tháng'}
+            </span>
           </button>
           <button
             type="button"

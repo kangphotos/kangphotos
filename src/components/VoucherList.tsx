@@ -86,6 +86,17 @@ function formatMonthKeyLabel(monthKey: string): string {
   return `Tháng ${monthNum}/${y}`
 }
 
+function getVoucherFirstStartTime(voucher: Voucher): string {
+  const dated = (voucher.sessions ?? [])
+    .filter((s) => Boolean(s.date))
+    .sort(
+      (a, b) =>
+        a.date.localeCompare(b.date) ||
+        (a.startTime || '99:99').localeCompare(b.startTime || '99:99')
+    )
+  return dated[0]?.startTime || '99:99'
+}
+
 export function VoucherList({
   vouchers,
   settings,
@@ -175,9 +186,12 @@ export function VoucherList({
         const dateA = getVoucherListDate(a)
         const dateB = getVoucherListDate(b)
         return (
-          dateB.localeCompare(dateA) ||
-          b.issueDate.localeCompare(a.issueDate) ||
-          b.code.localeCompare(a.code)
+          dateA.localeCompare(dateB) ||
+          getVoucherFirstStartTime(a).localeCompare(
+            getVoucherFirstStartTime(b)
+          ) ||
+          a.issueDate.localeCompare(b.issueDate) ||
+          a.code.localeCompare(b.code)
         )
       })
   }, [periodScopedVouchers, query, statusFilter])
